@@ -4,7 +4,7 @@
 // 復習間隔（日）。忘却曲線に沿って段階的に伸ばす。
 const INTERVALS = [1, 3, 7, 14, 30, 60, 120, 240, 365];
 const STORAGE_KEY = 'kioku.v1';
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 // フォルダの色（追加順に割り当てる）
 const FOLDER_COLORS = ['#7c5cff', '#ff6b4a', '#14b8c4', '#ffb020', '#22c55e', '#ff5c9a', '#3b82f6'];
 const CHEERS = ['いい調子です', 'この積み重ねが記憶になります', '今日もよくがんばりました', '明日の自分が楽になります', '記憶がしっかり育っています'];
@@ -260,16 +260,21 @@ function shuffle(arr) {
   }
   return arr;
 }
-function startSession(deckId) {
-  const cards = dueCards(deckId);
-  if (cards.length === 0) return hud('今日の復習はありません', false);
+// free=true は「いつでも復習」：予定に関係なく、そのフォルダの全カードを出す
+function startSession(deckId, free = false) {
+  const cards = free
+    ? db.cards.filter(c => deckId === 'all' || c.deckId === deckId)
+    : dueCards(deckId);
+  if (cards.length === 0) return hud(free ? 'カードがありません' : '今日の復習はありません', false);
   // 期限が古いものを先に、同じ日付の中はランダム
   const byDue = {};
   for (const c of cards) (byDue[c.due] = byDue[c.due] || []).push(c.id);
   const queue = Object.keys(byDue).sort().flatMap(k => shuffle(byDue[k]));
-  session = { deckId, queue, again: new Set(), total: queue.length, revealed: false, finished: false };
+  session = { deckId, free, queue, again: new Set(), total: queue.length, revealed: false, finished: false };
   render(); window.scrollTo(0, 0);
 }
+// 予定外（まだ出題日が来ていない）のカードか
+function isEarly(card) { return card.due > today(); }
 
 function viewReviewHome() {
   const t = today();
@@ -278,30 +283,32 @@ function viewReviewHome() {
   const { todayDone } = streakDays();
   const msg = db.cards.length === 0 ? 'まずはカードを登録しましょう'
     : total ? 'カードがあなたを待っています'
-    : todayDone ? '今日の分はおしまい。また明日' : '今日の復習はありません';
+    : todayDone ? '今日の分はおしまい。復習したいときは下から' : '今日の予定はありません';
+  const allCount = db.cards.length;
   let html = `<div class="section"><div class="group hero">
       <div class="deco"><div class="p1"></div><div class="p2"></div></div>
       <div class="cap">今日の復習</div>
       <div class="num">${total}<small>枚</small></div>
       <div class="msg">${msg}</div>
-      <button class="btn" data-act="start" data-deck="all" ${total ? '' : 'disabled'}>${total ? '復習をはじめる' : '完了'}</button>
+      ${total ? `<button class="btn" data-act="start" data-deck="all">復習をはじめる</button>` : ''}
+      ${allCount ? `<button class="btn ${total ? 'soft' : ''}" style="${total ? 'margin-top:10px' : ''}" data-act="start" data-deck="all" data-free="1">いつでも復習（全${allCount}枚）</button>` : ''}
     </div>
     <div class="section-footer">明日の予定：${tomorrow}枚</div></div>`;
   if (db.cards.length === 0) {
-    html += `<div class="empty"><b>カードを作ってみましょう</b>「追加」タブから登録できます。<br>登録したカードは翌日から出題されます。</div>`;
+    html += `<div class="empty"><b>カードを作ってみましょう</b>「追加」タブから登録できます。<br>登録したカードは「いつでも復習」ですぐに練習でき、翌日から予定にも入ります。</div>`;
     return { title: '復習', titleExtra: streakChip(), html };
   }
   html += `<div class="section"><div class="section-header">フォルダ</div><div class="group">`;
   for (const d of db.decks) {
     const n = db.cards.filter(c => c.deckId === d.id && isDue(c, t)).length;
     const all = db.cards.filter(c => c.deckId === d.id).length;
-    html += `<button class="cell tap" data-act="start" data-deck="${d.id}">
+    html += `<button class="cell tap" data-act="deckReview" data-deck="${d.id}">
         <span class="icon-tile" style="background:${deckColor(d.id)}">${ICON.folder}</span>
         <span class="grow"><span class="ellipsis" style="display:block;font-weight:700">${esc(d.name)}</span><span class="t3">全${all}枚</span></span>
         ${n ? `<span class="badge">${n}</span>` : `<span class="detail">0</span>`}${ICON.chev}
       </button>`;
   }
-  html += `</div></div>`;
+  html += `</div><div class="section-footer">フォルダを押すと、今日の分だけか全部かを選んで復習できます。予定外の復習では「難しい」だけが次の予定に反映されます。</div></div>`;
   return { title: '復習', titleExtra: streakChip(), html };
 }
 
@@ -350,7 +357,9 @@ function viewSession() {
     html += `<button class="btn" data-act="next">次へ（明日また出題）</button>`;
   } else {
     html += `<div class="grades">` + GRADES.map(g =>
-      `<button class="grade ${g.cls}" data-act="grade" data-grade="${g.key}">${g.label}<small>${fmtInterval(intervalFor(card.step, g.key))}後</small></button>`
+      `<button class="grade ${g.cls}" data-act="grade" data-grade="${g.key}">${g.label}<small>${
+        isEarly(card) && g.key !== 'hard' ? '予定のまま' : fmtInterval(intervalFor(card.step, g.key)) + '後'
+      }</small></button>`
     ).join('') + `</div>`;
   }
   html += `</div>`;
@@ -374,8 +383,14 @@ function gradeCurrent(grade) {
   const card = db.cards.find(c => c.id === id);
   if (card) {
     const t = today();
-    card.due = addDays(t, intervalFor(card.step, grade));
-    card.step = nextStep(card.step, grade);
+    if (!isEarly(card)) {
+      card.due = addDays(t, intervalFor(card.step, grade));
+      card.step = nextStep(card.step, grade);
+    } else if (grade === 'hard') {
+      // 予定外の復習は「難しい」だけ反映して明日に回す。ほかは予定のまま
+      card.due = addDays(t, 1);
+      card.step = 0;
+    }
     card.lastReviewed = t;
     card.reviews = (card.reviews || 0) + 1;
     card.updated = t;
@@ -506,7 +521,7 @@ function viewAdd() {
         <div class="cell input"><textarea class="field-area" id="aQ" placeholder="問題"></textarea></div>
         <div class="cell input"><textarea class="field-area" id="aA" placeholder="答え"></textarea></div>
       </div>
-      <div class="section-footer">追加したカードは翌日から出題されます。</div>
+      <div class="section-footer">追加したカードは「いつでも復習」ですぐ練習でき、翌日から今日の復習にも入ります。</div>
       <div style="margin-top:16px"><button class="btn" data-act="addOne">追加</button></div></div>
 
       <div class="section"><div class="section-header">まとめて登録</div><div class="group">
@@ -598,7 +613,19 @@ document.addEventListener('click', async e => {
   if (!el || !el.dataset.act || el.closest('.sheet')) return;
   const act = el.dataset.act;
   switch (act) {
-    case 'start': return startSession(el.dataset.deck);
+    case 'start': return startSession(el.dataset.deck, el.dataset.free === '1');
+    case 'deckReview': {
+      const d = deckById(el.dataset.deck);
+      const n = dueCards(d.id).length;
+      const all = db.cards.filter(c => c.deckId === d.id).length;
+      if (!all) return hud('カードがありません', false);
+      const acts = [];
+      if (n) acts.push({ label: `今日の分を復習（${n}枚）`, value: 'due' });
+      acts.push({ label: `全部を復習（${all}枚）`, value: 'free' });
+      const v = await actionSheet(d.name, acts);
+      if (v) startSession(d.id, v === 'free');
+      return;
+    }
     case 'reveal': if (busy) return; session.revealed = true; cardAnim = 'flip'; return render();
     case 'grade': return gradeCurrent(el.dataset.grade);
     case 'next': return nextAgain();
