@@ -4,7 +4,7 @@
 // 復習間隔（日）。忘却曲線に沿って段階的に伸ばす。
 const INTERVALS = [1, 3, 7, 14, 30, 60, 120, 240, 365];
 const STORAGE_KEY = 'kioku.v1';
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 // フォルダの色（追加順に割り当てる）
 const FOLDER_COLORS = ['#7c5cff', '#ff6b4a', '#14b8c4', '#ffb020', '#22c55e', '#ff5c9a', '#3b82f6'];
 const CHEERS = ['いい調子です', 'この積み重ねが記憶になります', '今日もよくがんばりました', '明日の自分が楽になります', '記憶がしっかり育っています'];
@@ -119,7 +119,7 @@ function streakChip() {
   return `<span class="streak ${todayDone ? '' : 'off'}">${ICON.flame}${n}日連続</span>`;
 }
 /* ===== 学習の設定 ===== */
-const DEFAULT_SETTINGS = { newPerDay: 20, reverse: true, speak: true };
+const DEFAULT_SETTINGS = { newPerDay: 20, reverse: false, speak: true };
 function setting(key) { return { ...DEFAULT_SETTINGS, ...(db.settings || {}) }[key]; }
 function setSetting(key, value) { db.settings = { ...(db.settings || {}), [key]: value }; save(); }
 
@@ -149,7 +149,7 @@ function faces(card, dir) {
   return dir === 'r' ? { front: card.a, back: card.q } : { front: card.q, back: card.a };
 }
 function dirLabel(card, dir) {
-  if (!isWordPair(card)) return '';
+  if (!setting('reverse') || !isWordPair(card)) return '';   // 片方向だけのときは表示しない
   return isEnglish(faces(card, dir).front) ? '英→日' : '日→英';
 }
 function itemKey(it) { return it.id + '|' + it.dir; }
@@ -660,7 +660,7 @@ function viewEdit() {
       <div class="section"><div class="section-header">答え</div><div class="group"><div class="cell input"><textarea class="field-area" id="eA">${esc(c.a)}</textarea></div></div></div>
       <div class="section"><div class="group">
         ${dirsOf(c).map(dir => {
-          const st = stateOf(c, dir), lb = isWordPair(c) ? `（${dirLabel(c, dir)}）` : '';
+          const st = stateOf(c, dir), lb = dirLabel(c, dir) ? `（${dirLabel(c, dir)}）` : '';
           return `<div class="cell"><span class="grow">次回の出題${lb}</span><span class="detail">${st.reviews ? fmtDate(st.due) : '新しい単語'}</span></div>
         <div class="cell"><span class="grow">復習した回数${lb}</span><span class="detail">${st.reviews || 0}回</span></div>`;
         }).join('')}
@@ -754,7 +754,7 @@ function viewSettings() {
         ${toggleCell('reverse', '日本語→英語でも出題')}
         ${toggleCell('speak', '答えを見たら発音を流す')}
       </div>
-      <div class="section-footer">逆向きの出題は、一度覚えた英単語カードから始まり、同じく1日の枚数に入ります。</div></div>
+      <div class="section-footer">「日本語→英語でも出題」をオンにすると、一度覚えた単語から逆向きでも出ます。</div></div>
 
       <div class="section"><div class="section-header">フォルダ</div><div class="group">
         ${db.decks.map(d => `
