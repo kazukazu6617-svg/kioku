@@ -4,7 +4,7 @@
 // 復習間隔（日）。忘却曲線に沿って段階的に伸ばす。
 const INTERVALS = [1, 3, 7, 14, 30, 60, 120, 240, 365];
 const STORAGE_KEY = 'kioku.v1';
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 // フォルダの色（追加順に割り当てる）
 const FOLDER_COLORS = ['#7c5cff', '#ff6b4a', '#14b8c4', '#ffb020', '#22c55e', '#ff5c9a', '#3b82f6'];
 const CHEERS = ['いい調子です', 'この積み重ねが記憶になります', '今日もよくがんばりました', '明日の自分が楽になります', '記憶がしっかり育っています'];
@@ -33,6 +33,8 @@ const ICON = {
   up: `<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V2M5.5 5.5 9 2l3.5 3.5M4 8H3v8h12V8h-1"/></svg>`,
   down: `<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v9M5.5 7.5 9 11l3.5-3.5M4 8H3v8h12V8h-1"/></svg>`,
   flame: `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8.6 1c.3 2.2-1 3.3-2 4.4C5.5 6.6 4 8 4 10.2A4 4 0 0 0 8 14.5a4 4 0 0 0 4-4.2c0-1.8-.8-3-1.6-3.9-.1 1-.6 1.8-1.3 2.1.6-2.6-.2-5.6-.5-7.5z"/></svg>`,
+  speaker: `<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5v5h3l4 3.5v-12l-4 3.5z" fill="currentColor"/><path d="M13 7.5a3.5 3.5 0 0 1 0 5M15.3 5a7 7 0 0 1 0 10"/></svg>`,
+  weak: `<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 9a5.5 5.5 0 1 1 1.6 3.9M3.2 13.6v-3h3"/></svg>`,
   star: `<svg width="44" height="44" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6 6.6.8-4.9 4.5 1.3 6.5L12 17l-5.9 3.3 1.3-6.5L2.5 9.3l6.6-.8z"/></svg>`,
   stack: `<svg width="54" height="54" viewBox="0 0 54 54" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><rect x="16" y="8" width="30" height="22" rx="5"/><rect x="8" y="18" width="30" height="24" rx="5" fill="var(--bg)"/></svg>`,
 };
@@ -116,11 +118,131 @@ function streakChip() {
   if (n === 0) return `<span class="streak off">${ICON.flame}0日</span>`;
   return `<span class="streak ${todayDone ? '' : 'off'}">${ICON.flame}${n}日連続</span>`;
 }
-function isDue(card, t) { return card.due <= t; }
-function dueCards(deckId) {
-  const t = today();
-  return db.cards.filter(c => isDue(c, t) && (deckId === 'all' || c.deckId === deckId));
+/* ===== 学習の設定 ===== */
+const DEFAULT_SETTINGS = { newPerDay: 20, reverse: true, speak: true };
+function setting(key) { return { ...DEFAULT_SETTINGS, ...(db.settings || {}) }[key]; }
+function setSetting(key, value) { db.settings = { ...(db.settings || {}), [key]: value }; save(); }
+
+/* ===== 出題の向き =====
+   1枚のカードは「表→裏」(f) と「裏→表」(r) の2つの記録を持つ。
+   f の記録はカード本体に、r の記録は card.rev に入れる（以前のデータもそのまま使える）。 */
+const JP = 'ぁ-んァ-ヶｦ-ﾟ一-龠々〆ー';
+const RE_JP = new RegExp(`[${JP}]`);
+function isEnglish(s) { return /[A-Za-z]/.test(s) && !RE_JP.test(s); }
+// 片面だけが英語のカード（単語カード）だけ、逆向きにも出題する
+function isWordPair(card) { return isEnglish(card.q) !== isEnglish(card.a); }
+function stateOf(card, dir) {
+  return dir === 'r' ? (card.rev || { step: 0, due: today(), reviews: 0 }) : card;
 }
+function stateForWrite(card, dir) {
+  if (dir !== 'r') return card;
+  if (!card.rev) card.rev = { step: 0, due: today(), reviews: 0, lastReviewed: null };
+  return card.rev;
+}
+// 逆向きは、表→裏を一度覚えてから始める
+function reverseUnlocked(card) {
+  if (!setting('reverse') || !isWordPair(card)) return false;
+  return !!(card.rev && card.rev.reviews) || (card.step >= 1 && card.reviews > 0);
+}
+function dirsOf(card) { return reverseUnlocked(card) ? ['f', 'r'] : ['f']; }
+function faces(card, dir) {
+  return dir === 'r' ? { front: card.a, back: card.q } : { front: card.q, back: card.a };
+}
+function dirLabel(card, dir) {
+  if (!isWordPair(card)) return '';
+  return isEnglish(faces(card, dir).front) ? '英→日' : '日→英';
+}
+function itemKey(it) { return it.id + '|' + it.dir; }
+function cardById(id) { return db.cards.find(c => c.id === id); }
+
+/* ===== 今日の出題 ===== */
+// 指定日に出せるものを、復習と新規に分けて返す
+function collectItems(t) {
+  const review = [], freshByDeck = {};
+  const add = (c, dir) => {
+    const st = stateOf(c, dir);
+    const it = { id: c.id, dir, deckId: c.deckId, due: st.due };
+    if (st.reviews) review.push(it);
+    else (freshByDeck[c.deckId] = freshByDeck[c.deckId] || []).push(it);
+  };
+  for (const c of db.cards) {
+    if (c.due <= t) add(c, 'f');
+    // 同じ単語の両方向が同じ日に並ぶと答えが分かってしまうので、逆向きは別の日に回す
+    else if (reverseUnlocked(c) && c.lastReviewed !== t && stateOf(c, 'r').due <= t) add(c, 'r');
+  }
+  // 新規はフォルダを順番に回して、1つのフォルダに偏らないようにする
+  const fresh = [], lists = Object.values(freshByDeck);
+  for (let i = 0; lists.some(l => i < l.length); i++) for (const l of lists) if (i < l.length) fresh.push(l[i]);
+  return { review, fresh };
+}
+function newLeftToday() {
+  const t = today();
+  let used = 0;
+  for (const c of db.cards) {
+    if (c.first === t) used++;
+    if (c.rev && c.rev.first === t) used++;
+  }
+  return Math.max(0, setting('newPerDay') - used);
+}
+function todayPlan() {
+  const { review, fresh } = collectItems(today());
+  const left = newLeftToday();
+  return { review, fresh: fresh.slice(0, left), waiting: Math.max(0, fresh.length - left) };
+}
+function dueItems(deckId) {
+  const p = todayPlan();
+  return [...p.review, ...p.fresh].filter(it => deckId === 'all' || it.deckId === deckId);
+}
+function tomorrowCount(waiting) {
+  const tm = addDays(today(), 1);
+  let n = 0, fresh = waiting;
+  for (const c of db.cards) {
+    const dir = c.due === tm ? 'f' : reverseUnlocked(c) && stateOf(c, 'r').due === tm ? 'r' : null;
+    if (!dir) continue;
+    if (stateOf(c, dir).reviews) n++; else fresh++;
+  }
+  return n + Math.min(fresh, setting('newPerDay'));
+}
+
+/* ===== 苦手な単語 =====
+   「難しい」「まだ」が合わせて2回以上で苦手に入り、
+   別の日に2回「普通」か「簡単」で答えられたら外れる。 */
+const WEAK_AT = 2;
+function markMiss(st) { st.miss = (st.miss || 0) + 1; st.ok = 0; st.okDay = null; }
+function markOk(st) {
+  if (!st.miss || st.okDay === today()) return;
+  st.ok = (st.ok || 0) + 1; st.okDay = today();
+  if (st.ok >= 2) { st.miss = 0; st.ok = 0; st.okDay = null; }
+}
+function weakItems(deckId) {
+  const out = [];
+  for (const c of db.cards) {
+    if (deckId !== 'all' && c.deckId !== deckId) continue;
+    for (const dir of dirsOf(c)) if ((stateOf(c, dir).miss || 0) >= WEAK_AT) out.push({ id: c.id, dir, deckId: c.deckId });
+  }
+  return out;
+}
+
+/* ===== 発音 ===== */
+const canSpeak = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+function englishSide(card) {
+  return isEnglish(card.q) ? card.q : isEnglish(card.a) ? card.a : '';
+}
+function speak(text) {
+  if (!canSpeak) return;
+  // 品詞などのかっこ書きと「〜」は読まない
+  const clean = text.replace(/[(（\[［][^)）\]］]*[)）\]］]/g, ' ').replace(/[~〜～]/g, ' ').trim();
+  if (!clean) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(clean);
+  u.lang = 'en-US';
+  const v = speechSynthesis.getVoices().find(x => x.lang.replace('_', '-') === 'en-US' && x.localService);
+  if (v) u.voice = v;
+  u.rate = 0.9;
+  speechSynthesis.speak(u);
+}
+function stopSpeak() { if (canSpeak) speechSynthesis.cancel(); }
+
 function newCard(deckId, q, a) {
   const t = today();
   return {
@@ -208,7 +330,7 @@ const TABS = [
   { key: 'settings', label: '設定' },
 ];
 let currentTab = 'review';
-let session = null;   // { deckId, queue, again:Set, total, revealed }
+let session = null;   // { deckId, mode, queue:[{id,dir}], again:Set, total, revealed }
 let editingId = null;
 let listFilter = { q: '', deck: 'all' };
 let lastDeckForAdd = null;
@@ -227,7 +349,7 @@ document.getElementById('tabbar').addEventListener('click', e => {
   if (!b) return;
   if (b.dataset.tab === currentTab && !session && !editingId) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   currentTab = b.dataset.tab;
-  session = null; editingId = null;
+  session = null; editingId = null; stopSpeak();
   render(); window.scrollTo(0, 0);
 });
 
@@ -260,47 +382,70 @@ function shuffle(arr) {
   }
   return arr;
 }
-// free=true は「いつでも復習」：予定に関係なく、そのフォルダの全カードを出す
-function startSession(deckId, free = false) {
-  const cards = free
-    ? db.cards.filter(c => deckId === 'all' || c.deckId === deckId)
-    : dueCards(deckId);
-  if (cards.length === 0) return hud(free ? 'カードがありません' : '今日の復習はありません', false);
-  // 期限が古いものを先に、同じ日付の中はランダム
-  const byDue = {};
-  for (const c of cards) (byDue[c.due] = byDue[c.due] || []).push(c.id);
-  const queue = Object.keys(byDue).sort().flatMap(k => shuffle(byDue[k]));
-  session = { deckId, free, queue, again: new Set(), total: queue.length, revealed: false, finished: false };
+// mode: 'due'=今日の分 / 'free'=いつでも復習（全カード） / 'weak'=苦手だけ
+function startSession(deckId, mode = 'due') {
+  const t = today();
+  let queue;
+  if (mode === 'weak') {
+    queue = shuffle(weakItems(deckId));
+    if (!queue.length) return hud('苦手な単語はありません', false);
+  } else if (mode === 'free') {
+    queue = shuffle(db.cards.filter(c => deckId === 'all' || c.deckId === deckId).map(c => {
+      let dir = 'f';
+      if (c.due > t && reverseUnlocked(c)) dir = stateOf(c, 'r').due <= t || Math.random() < .5 ? 'r' : 'f';
+      return { id: c.id, dir, deckId: c.deckId };
+    }));
+    if (!queue.length) return hud('カードがありません', false);
+  } else {
+    const items = dueItems(deckId);
+    if (!items.length) return hud('今日の復習はありません', false);
+    // 復習を期限の古い順に出し、新しい単語は最後。同じ日付の中はランダム
+    const groups = {};
+    for (const it of items) {
+      const k = stateOf(cardById(it.id), it.dir).reviews ? it.due : '9999';
+      (groups[k] = groups[k] || []).push(it);
+    }
+    queue = Object.keys(groups).sort().flatMap(k => shuffle(groups[k]));
+  }
+  session = { deckId, mode, queue, again: new Set(), total: queue.length, revealed: false };
+  cardAnim = 'enter';
   render(); window.scrollTo(0, 0);
 }
-// 予定外（まだ出題日が来ていない）のカードか
-function isEarly(card) { return card.due > today(); }
+// 予定外（まだ出題日が来ていない）か
+function isEarly(st) { return st.due > today(); }
 
 function viewReviewHome() {
-  const t = today();
-  const total = dueCards('all').length;
-  const tomorrow = db.cards.filter(c => c.due === addDays(t, 1)).length;
+  const plan = todayPlan();
+  const items = [...plan.review, ...plan.fresh];
+  const total = items.length;
+  const weak = weakItems('all').length;
   const { todayDone } = streakDays();
-  const msg = db.cards.length === 0 ? 'まずはカードを登録しましょう'
-    : total ? 'カードがあなたを待っています'
-    : todayDone ? '今日の分はおしまい。復習したいときは下から' : '今日の予定はありません';
   const allCount = db.cards.length;
+  const msg = allCount === 0 ? 'まずはカードを登録しましょう'
+    : total ? `復習 ${plan.review.length}枚・新しい単語 ${plan.fresh.length}枚`
+    : todayDone ? '今日の分はおしまい。復習したいときは下から' : '今日の予定はありません';
   let html = `<div class="section"><div class="group hero">
       <div class="deco"><div class="p1"></div><div class="p2"></div></div>
       <div class="cap">今日の復習</div>
       <div class="num">${total}<small>枚</small></div>
       <div class="msg">${msg}</div>
       ${total ? `<button class="btn" data-act="start" data-deck="all">復習をはじめる</button>` : ''}
-      ${allCount ? `<button class="btn ${total ? 'soft' : ''}" style="${total ? 'margin-top:10px' : ''}" data-act="start" data-deck="all" data-free="1">いつでも復習（全${allCount}枚）</button>` : ''}
+      ${allCount ? `<button class="btn ${total ? 'soft' : ''}" style="${total ? 'margin-top:10px' : ''}" data-act="start" data-deck="all" data-mode="free">いつでも復習（全${allCount}枚）</button>` : ''}
     </div>
-    <div class="section-footer">明日の予定：${tomorrow}枚</div></div>`;
-  if (db.cards.length === 0) {
+    <div class="section-footer">明日の予定：約${tomorrowCount(plan.waiting)}枚${plan.waiting ? `<br>順番待ちの新しい単語：${plan.waiting}枚（1日${newLabel(setting('newPerDay'))}ずつ）` : ''}</div></div>`;
+  if (allCount === 0) {
     html += `<div class="empty"><b>カードを作ってみましょう</b>「追加」タブから登録できます。<br>登録したカードは「いつでも復習」ですぐに練習でき、翌日から予定にも入ります。</div>`;
     return { title: '復習', titleExtra: streakChip(), html };
   }
+  html += `<div class="section"><div class="group">
+      <button class="cell tap" data-act="start" data-deck="all" data-mode="weak">
+        <span class="icon-tile" style="background:var(--red)">${ICON.weak}</span>
+        <span class="grow"><span style="display:block;font-weight:700">苦手な単語だけ復習</span><span class="t3">${weak ? '別の日に2回答えられたら外れます' : '2回以上まちがえた単語が入ります'}</span></span>
+        ${weak ? `<span class="badge" style="background:var(--red)">${weak}</span>` : `<span class="detail">0</span>`}${ICON.chev}
+      </button></div></div>`;
   html += `<div class="section"><div class="section-header">フォルダ</div><div class="group">`;
   for (const d of db.decks) {
-    const n = db.cards.filter(c => c.deckId === d.id && isDue(c, t)).length;
+    const n = items.filter(it => it.deckId === d.id).length;
     const all = db.cards.filter(c => c.deckId === d.id).length;
     html += `<button class="cell tap" data-act="deckReview" data-deck="${d.id}">
         <span class="icon-tile" style="background:${deckColor(d.id)}">${ICON.folder}</span>
@@ -308,13 +453,19 @@ function viewReviewHome() {
         ${n ? `<span class="badge">${n}</span>` : `<span class="detail">0</span>`}${ICON.chev}
       </button>`;
   }
-  html += `</div><div class="section-footer">フォルダを押すと、今日の分だけか全部かを選んで復習できます。予定外の復習では「難しい」だけが次の予定に反映されます。</div></div>`;
+  html += `</div><div class="section-footer">フォルダを押すと、今日の分・全部・苦手から選んで復習できます。予定より早い復習では「難しい」だけが次の予定に反映されます。</div></div>`;
   return { title: '復習', titleExtra: streakChip(), html };
 }
 
 let cardAnim = 'enter';   // 次に表示するカードの動き
+function faceHtml(cls, text) {
+  const btn = canSpeak && isEnglish(text)
+    ? `<button class="speak" data-act="speak" data-text="${esc(text)}" aria-label="発音を聞く">${ICON.speaker}</button>` : '';
+  return `<div class="${cls}">${esc(text)}${btn}</div>`;
+}
 function viewSession() {
   const left = `<button class="nav-btn" data-act="quit">終了</button>`;
+  while (session.queue.length && !cardById(session.queue[0].id)) session.queue.shift();
   if (session.queue.length === 0) {
     const done = session.total;
     const cheer = CHEERS[Math.floor(Math.random() * CHEERS.length)];
@@ -327,13 +478,15 @@ function viewSession() {
       after: confetti,
     };
   }
-  const id = session.queue[0];
-  const card = db.cards.find(c => c.id === id);
-  if (!card) { session.queue.shift(); return viewSession(); }
-  const isAgain = session.again.has(id);
-  const doneCount = session.total - session.queue.filter(x => !session.again.has(x)).length;
-  const pct = Math.round(doneCount / session.total * 100);
+  const it = session.queue[0];
+  const card = cardById(it.id);
+  const st = stateOf(card, it.dir);
+  const { front, back } = faces(card, it.dir);
+  const isAgain = session.again.has(itemKey(it));
   const rest = session.queue.length;
+  const doneCount = Math.max(0, session.total - rest);   // 覚えるまで残るので、残り枚数から数える
+  const pct = Math.round(doneCount / session.total * 100);
+  const note = [dirLabel(card, it.dir), isAgain ? 'もう一度' : !st.reviews ? '新しい単語' : ''].filter(Boolean).join('・');
   const anim = cardAnim; cardAnim = '';
   let html = `<div class="session-top">
       <div class="progress"><div style="width:${pct}%"></div></div>
@@ -344,26 +497,37 @@ function viewSession() {
       ${rest > 1 ? '<div class="paper back1"></div>' : ''}
       <div class="paper front ${anim}" id="frontCard" data-act="${session.revealed ? '' : 'reveal'}">
         <span class="hole"></span>
-        ${isAgain ? '<span class="again">もう一度</span>' : ''}
+        ${note ? `<span class="again ${isAgain ? '' : 'note'}">${note}</span>` : ''}
         <span class="tag" style="background:${deckColor(card.deckId)}33;border-left:3px solid ${deckColor(card.deckId)}">${esc(deckName(card.deckId))}</span>
-        <div class="q">${esc(card.q)}</div>
-        ${session.revealed ? `<div class="a">${esc(card.a)}</div>` : `<div class="hint">タップでめくる</div>`}
+        ${faceHtml('q', front)}
+        ${session.revealed ? faceHtml('a', back) : `<div class="hint">タップでめくる</div>`}
       </div>
     </div><div class="actions">`;
   if (!session.revealed) {
     html += `<button class="btn soft" data-act="reveal">答えを見る</button>`;
   } else if (isAgain) {
-    // 2回目は評価に関係なく翌日へ（カードはすでに1日後に設定済み）
-    html += `<button class="btn" data-act="next">次へ（明日また出題）</button>`;
+    // 次の出題日は最初の「難しい」で明日に決まっている。ここでは覚えるまで繰り返すだけ
+    html += `<div class="grades two">
+        <button class="grade g-hard" data-act="again" data-ok="0">まだ<small>もう一度出す</small></button>
+        <button class="grade g-easy" data-act="again" data-ok="1">覚えた<small>明日また確認</small></button>
+      </div>`;
   } else {
     html += `<div class="grades">` + GRADES.map(g =>
       `<button class="grade ${g.cls}" data-act="grade" data-grade="${g.key}">${g.label}<small>${
-        isEarly(card) && g.key !== 'hard' ? '予定のまま' : fmtInterval(intervalFor(card.step, g.key)) + '後'
+        g.key === 'hard' ? 'もう一度' : isEarly(st) ? '予定のまま' : fmtInterval(intervalFor(st.step, g.key)) + '後'
       }</small></button>`
     ).join('') + `</div>`;
   }
   html += `</div>`;
   return { title: '', solid: true, left, html };
+}
+function reveal() {
+  if (busy || !session || session.revealed) return;
+  session.revealed = true; cardAnim = 'flip';
+  // iPhoneではタップ処理の中で呼ばないと音が出ない
+  const card = cardById(session.queue[0].id);
+  if (setting('speak') && card && englishSide(card)) speak(englishSide(card));
+  render();
 }
 
 // 今のカードを飛ばしてから次へ
@@ -376,43 +540,52 @@ function throwCard(dir, then) {
   setTimeout(() => { if (session) then(); else busy = false; }, 260);
 }
 let busy = false;
+const AGAIN_GAP = 4;   // まちがえたカードは、間に4枚はさんでもう一度出す
+function advance(dir, repeat) {
+  throwCard(dir, () => {
+    const it = session.queue.shift();
+    if (repeat) {
+      session.again.add(itemKey(it));
+      session.queue.splice(Math.min(AGAIN_GAP, session.queue.length), 0, it);
+    }
+    session.revealed = false; cardAnim = 'enter'; busy = false;
+    render();
+  });
+}
 function gradeCurrent(grade) {
-  if (busy) return;
+  if (busy || !session || !session.revealed) return;
   busy = true;
-  const id = session.queue[0];
-  const card = db.cards.find(c => c.id === id);
+  const it = session.queue[0];
+  const card = cardById(it.id);
   if (card) {
     const t = today();
-    if (!isEarly(card)) {
-      card.due = addDays(t, intervalFor(card.step, grade));
-      card.step = nextStep(card.step, grade);
+    const st = stateForWrite(card, it.dir);
+    if (!isEarly(st)) {
+      st.due = addDays(t, intervalFor(st.step, grade));
+      st.step = nextStep(st.step, grade);
     } else if (grade === 'hard') {
       // 予定外の復習は「難しい」だけ反映して明日に回す。ほかは予定のまま
-      card.due = addDays(t, 1);
-      card.step = 0;
+      st.due = addDays(t, 1);
+      st.step = 0;
     }
-    card.lastReviewed = t;
-    card.reviews = (card.reviews || 0) + 1;
+    if (!st.reviews) st.first = t;   // 1日の新規枚数を数えるため、始めた日を残す
+    if (grade === 'hard') markMiss(st);
+    else if (grade !== 'semi') markOk(st);
+    st.lastReviewed = t;
+    st.reviews = (st.reviews || 0) + 1;
     card.updated = t;
     recordReview();
     save();
   }
-  const dir = grade === 'hard' ? 'down' : grade === 'semi' ? 'left' : 'right';
-  throwCard(dir, () => {
-    session.queue.shift();
-    if (grade === 'hard') { session.again.add(id); session.queue.push(id); }
-    session.revealed = false;
-    cardAnim = 'enter';
-    busy = false;
-    render();
-  });
+  advance(grade === 'hard' ? 'down' : grade === 'semi' ? 'left' : 'right', grade === 'hard');
 }
-function nextAgain() {
-  if (busy) return;
+function answerAgain(ok) {
+  if (busy || !session || !session.revealed) return;
   busy = true;
-  throwCard('right', () => {
-    session.queue.shift(); session.revealed = false; cardAnim = 'enter'; busy = false; render();
-  });
+  const it = session.queue[0];
+  const card = cardById(it.id);
+  if (!ok && card) { markMiss(stateForWrite(card, it.dir)); save(); }
+  advance(ok ? 'right' : 'down', !ok);
 }
 
 // 紙吹雪
@@ -469,7 +642,7 @@ function renderList() {
         <span class="grow">
           <span class="ellipsis" style="display:block">${esc(c.q)}</span>
           <span class="t2 ellipsis" style="display:block">${esc(c.a)}</span>
-          <span class="t3" style="display:flex;align-items:center;gap:6px"><span class="dot" style="background:${deckColor(c.deckId)};width:8px;height:8px"></span>${esc(deckName(c.deckId))}・次回 ${fmtDate(c.due)}</span>
+          <span class="t3" style="display:flex;align-items:center;gap:6px"><span class="dot" style="background:${deckColor(c.deckId)};width:8px;height:8px"></span>${esc(deckName(c.deckId))}・${c.reviews ? '次回 ' + fmtDate(c.due) : '新しい単語'}</span>
         </span>${ICON.chev}
       </button>`).join('') +
     `</div>${items.length > LIMIT ? `<div class="section-footer">ほか${items.length - LIMIT}枚。検索で絞り込んでください。</div>` : ''}</div>`;
@@ -486,9 +659,11 @@ function viewEdit() {
       <div class="section"><div class="section-header">問題</div><div class="group"><div class="cell input"><textarea class="field-area" id="eQ">${esc(c.q)}</textarea></div></div></div>
       <div class="section"><div class="section-header">答え</div><div class="group"><div class="cell input"><textarea class="field-area" id="eA">${esc(c.a)}</textarea></div></div></div>
       <div class="section"><div class="group">
-        <div class="cell"><span class="grow">次回の出題</span><span class="detail">${fmtDate(c.due)}</span></div>
-        <div class="cell"><span class="grow">現在の間隔</span><span class="detail">${fmtInterval(INTERVALS[c.step])}</span></div>
-        <div class="cell"><span class="grow">復習した回数</span><span class="detail">${c.reviews || 0}回</span></div>
+        ${dirsOf(c).map(dir => {
+          const st = stateOf(c, dir), lb = isWordPair(c) ? `（${dirLabel(c, dir)}）` : '';
+          return `<div class="cell"><span class="grow">次回の出題${lb}</span><span class="detail">${st.reviews ? fmtDate(st.due) : '新しい単語'}</span></div>
+        <div class="cell"><span class="grow">復習した回数${lb}</span><span class="detail">${st.reviews || 0}回</span></div>`;
+        }).join('')}
       </div></div>
       <div class="section"><div class="group">
         <button class="cell tap destructive" data-act="resetCard">学習状況をリセット</button>
@@ -498,48 +673,89 @@ function viewEdit() {
 }
 
 /* ===== 追加・一括登録 ===== */
+// 1行を「問題」と「答え」に分ける。分けられなければ null
+const RE_EN_JP = new RegExp(`^([^${JP}]*[^${JP}\\s])[\\s,，、=＝:：]+(\\S*[${JP}].*)$`);
+const RE_JP_EN = new RegExp(`^(.*?[${JP}].*?)[\\s,，、=＝:：]+([^${JP}]*[A-Za-z][^${JP}]*)$`);
+function splitLine(line) {
+  const trimSep = s => s.replace(/^[\s,，、=＝:：]+|[\s,，、=＝:：]+$/g, '');
+  const pair = (q, a) => { q = trimSep(q); a = trimSep(a); return q && a ? { q, a } : null; };
+  const tab = line.indexOf('\t');
+  if (tab >= 0 && line.slice(0, tab).trim()) return pair(line.slice(0, tab), line.slice(tab + 1));
+  // 行頭の番号や記号（「1. 」「・」「- 」）は取り除く
+  line = line.trim().replace(/^(?:\d+[.)．）]\s+|[・•]\s*|[-*]\s+)/, '');
+  let m = line.match(RE_EN_JP) || line.match(RE_JP_EN);   // 英語と日本語の境目で分ける
+  if (m) return pair(m[1], m[2]);
+  m = line.match(/^(.+?)\s*[,，=＝]\s*(.+)$/) || line.match(/^(.+?)(?:\s{2,}|　)(.+)$/) || line.match(/^(\S+)\s+(\S+)$/);
+  return m ? pair(m[1], m[2]) : null;
+}
 function parseBulk(text) {
   const ok = [], bad = [];
-  text.split(/\r?\n/).forEach((line, i) => {
-    if (!line.trim()) return;
-    const idx = line.indexOf('\t');
-    if (idx < 0) { bad.push(i + 1); return; }
-    const q = line.slice(0, idx).trim();
-    const a = line.slice(idx + 1).trim();
-    if (!q || !a) { bad.push(i + 1); return; }
-    ok.push({ q, a });
-  });
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const r = splitLine(line);
+    if (r) ok.push(r); else bad.push(line);
+  }
   return { ok, bad };
+}
+function renderBulkPreview() {
+  const { ok, bad } = parseBulk(document.getElementById('bText').value);
+  const btn = document.querySelector('[data-act="addBulk"]');
+  btn.textContent = ok.length ? `${ok.length}枚をまとめて登録` : 'まとめて登録';
+  const SHOW = 5;
+  document.getElementById('bPreview').innerHTML = !ok.length && !bad.length ? '' :
+    `<div class="section-header" style="padding-top:16px">こう登録されます</div><div class="group">` +
+    ok.slice(0, SHOW).map(r => `<div class="cell"><span class="grow"><span style="display:block">${esc(r.q)}</span><span class="t2" style="display:block">${esc(r.a)}</span></span></div>`).join('') +
+    (ok.length > SHOW ? `<div class="cell"><span class="detail">ほか${ok.length - SHOW}枚</span></div>` : '') +
+    bad.slice(0, SHOW).map(l => `<div class="cell"><span class="grow ellipsis" style="color:var(--red)">分けられません：${esc(l)}</span></div>`).join('') +
+    `</div>`;
 }
 function viewAdd() {
   const deck = lastDeckForAdd && deckById(lastDeckForAdd) ? lastDeckForAdd : db.decks[0].id;
+  const noFix = 'autocapitalize="off" autocorrect="off" spellcheck="false"';
   return {
     title: '追加',
     html: `
       <div class="section"><div class="section-header">1枚ずつ追加</div><div class="group">
         ${pickerCell('aDeck', 'フォルダ', deck)}
-        <div class="cell input"><textarea class="field-area" id="aQ" placeholder="問題"></textarea></div>
-        <div class="cell input"><textarea class="field-area" id="aA" placeholder="答え"></textarea></div>
+        <div class="cell input"><textarea class="field-area" id="aQ" placeholder="問題" ${noFix}></textarea></div>
+        <div class="cell input"><textarea class="field-area" id="aA" placeholder="答え" ${noFix}></textarea></div>
       </div>
       <div class="section-footer">追加したカードは「いつでも復習」ですぐ練習でき、翌日から今日の復習にも入ります。</div>
       <div style="margin-top:16px"><button class="btn" data-act="addOne">追加</button></div></div>
 
       <div class="section"><div class="section-header">まとめて登録</div><div class="group">
         ${pickerCell('bDeck', 'フォルダ', deck)}
-        <div class="cell input"><textarea class="field-area" id="bText" style="min-height:150px" placeholder="apple&#9;りんご&#10;dog&#9;犬"></textarea></div>
+        <div class="cell input"><textarea class="field-area" id="bText" style="min-height:150px" placeholder="apple りんご&#10;give up 諦める&#10;take off 脱ぐ、離陸する" ${noFix}></textarea></div>
       </div>
-      <div class="section-footer">1行に1枚、問題と答えをタブで区切ります。表計算アプリで2列をコピーして貼り付けると、そのまま登録できます。</div>
-      <div style="margin-top:16px"><button class="btn tinted" data-act="addBulk">まとめて登録</button></div></div>`,
+      <div class="section-footer">1行に1枚、「英語 スペース 日本語」で書きます。メモアプリや表計算アプリからの貼り付けもできます。</div>
+      <div id="bPreview"></div>
+      <div style="margin-top:16px"><button class="btn soft" data-act="addBulk">まとめて登録</button></div></div>`,
+    after() { document.getElementById('bText').addEventListener('input', renderBulkPreview); },
   };
 }
 
 /* ===== 設定（フォルダ・バックアップ） ===== */
+const NEW_OPTIONS = [5, 10, 20, 30, 50, 9999];
+function newLabel(n) { return n >= 9999 ? '制限なし' : n + '枚'; }
+function toggleCell(key, label) {
+  return `<button class="cell" data-act="toggle" data-key="${key}" role="switch" aria-checked="${setting(key)}"><span class="grow">${label}</span><span class="switch"></span></button>`;
+}
 function viewSettings() {
   const counts = {};
   for (const c of db.cards) counts[c.deckId] = (counts[c.deckId] || 0) + 1;
   return {
     title: '設定',
     html: `
+      <div class="section"><div class="section-header">学習</div><div class="group">
+        <label class="cell"><span class="grow">1日の新しい単語</span>
+          <span class="detail" data-picked="sNew">${newLabel(setting('newPerDay'))}</span>${ICON.chev}
+          <select class="overlay-select" id="sNew">${NEW_OPTIONS.map(n => `<option value="${n}"${n === setting('newPerDay') ? ' selected' : ''}>${newLabel(n)}</option>`).join('')}</select>
+        </label>
+        ${toggleCell('reverse', '日本語→英語でも出題')}
+        ${toggleCell('speak', '答えを見たら発音を流す')}
+      </div>
+      <div class="section-footer">逆向きの出題は、一度覚えた英単語カードから始まり、同じく1日の枚数に入ります。</div></div>
+
       <div class="section"><div class="section-header">フォルダ</div><div class="group">
         ${db.decks.map(d => `
           <button class="cell tap" data-act="deckMenu" data-id="${d.id}">
@@ -562,7 +778,10 @@ function viewSettings() {
         <div class="cell"><span class="grow">カードの枚数</span><span class="detail">${db.cards.length}枚</span></div>
         <div class="cell"><span class="grow">バージョン</span><span class="detail">${APP_VERSION}</span></div>
       </div></div>`,
-    after() { document.getElementById('importFile').addEventListener('change', onImportFile); },
+    after() {
+      document.getElementById('importFile').addEventListener('change', onImportFile);
+      document.getElementById('sNew').addEventListener('change', e => setSetting('newPerDay', Number(e.target.value)));
+    },
   };
 }
 
@@ -613,24 +832,27 @@ document.addEventListener('click', async e => {
   if (!el || !el.dataset.act || el.closest('.sheet')) return;
   const act = el.dataset.act;
   switch (act) {
-    case 'start': return startSession(el.dataset.deck, el.dataset.free === '1');
+    case 'start': return startSession(el.dataset.deck, el.dataset.mode);
     case 'deckReview': {
       const d = deckById(el.dataset.deck);
-      const n = dueCards(d.id).length;
+      const n = dueItems(d.id).length;
+      const weak = weakItems(d.id).length;
       const all = db.cards.filter(c => c.deckId === d.id).length;
       if (!all) return hud('カードがありません', false);
       const acts = [];
       if (n) acts.push({ label: `今日の分を復習（${n}枚）`, value: 'due' });
       acts.push({ label: `全部を復習（${all}枚）`, value: 'free' });
+      if (weak) acts.push({ label: `苦手だけ復習（${weak}枚）`, value: 'weak' });
       const v = await actionSheet(d.name, acts);
-      if (v) startSession(d.id, v === 'free');
+      if (v) startSession(d.id, v);
       return;
     }
-    case 'reveal': if (busy) return; session.revealed = true; cardAnim = 'flip'; return render();
+    case 'reveal': return reveal();
+    case 'speak': return speak(el.dataset.text);
     case 'grade': return gradeCurrent(el.dataset.grade);
-    case 'next': return nextAgain();
+    case 'again': return answerAgain(el.dataset.ok === '1');
     case 'quit':
-    case 'home': session = null; render(); return window.scrollTo(0, 0);
+    case 'home': session = null; stopSpeak(); render(); return window.scrollTo(0, 0);
 
     case 'edit': editingId = el.dataset.id; render(); return window.scrollTo(0, 0);
     case 'cancelEdit': editingId = null; return render();
@@ -646,6 +868,7 @@ document.addEventListener('click', async e => {
       if (!confirm('このカードを新規の状態に戻します。明日から出題されます。')) return;
       const c = db.cards.find(x => x.id === editingId);
       c.step = 0; c.due = addDays(today(), 1); c.reviews = 0; c.lastReviewed = null;
+      for (const k of ['rev', 'first', 'miss', 'ok', 'okDay']) delete c[k];
       save(); render(); return hud('リセットしました');
     }
     case 'deleteCard': {
@@ -670,13 +893,20 @@ document.addEventListener('click', async e => {
       const deckId = document.getElementById('bDeck').value;
       const tEl = document.getElementById('bText');
       const { ok, bad } = parseBulk(tEl.value);
-      if (ok.length === 0) return alert('登録できる行がありません。問題と答えがタブで区切られているか確認してください。');
+      if (ok.length === 0) return alert('登録できる行がありません。「apple りんご」のように、問題と答えの間にスペースを入れてください。');
       for (const r of ok) db.cards.push(newCard(deckId, r.q, r.a));
       lastDeckForAdd = deckId;
       save();
-      tEl.value = '';
-      if (bad.length) alert(`${ok.length}枚を登録しました。\n${bad.length}行は形式が違うため登録していません（${bad.slice(0, 10).join('、')}${bad.length > 10 ? '…' : ''}行目）。`);
+      tEl.value = bad.join('\n');   // 分けられなかった行は、直せるように残す
+      renderBulkPreview();
+      if (bad.length) alert(`${ok.length}枚を登録しました。\n分けられなかった${bad.length}行は入力欄に残してあります。`);
       else hud(`${ok.length}枚を登録しました`);
+      return;
+    }
+    case 'toggle': {
+      const key = el.dataset.key;
+      setSetting(key, !setting(key));
+      el.setAttribute('aria-checked', setting(key));
       return;
     }
 

@@ -318,3 +318,20 @@ label.cell { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ===== 発音・もう一度・設定スイッチ ===== */
+.paper .again.note { color: var(--label2); }
+.paper .tag { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.speak {
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
+  width: 44px; height: 44px; margin: -8px -8px -8px 2px; border-radius: 50%; color: var(--accent);
+}
+.speak:active { background: var(--accent-soft); }
+.grades.two { grid-template-columns: 1fr 1fr; }
+.switch { position: relative; width: 51px; height: 31px; border-radius: 99px; background: var(--fill); flex: none; transition: background .2s; }
+.switch::after {
+  content: ""; position: absolute; left: 2px; top: 2px; width: 27px; height: 27px; border-radius: 50%;
+  background: #fff; box-shadow: 0 2px 5px rgba(0, 0, 0, .2); transition: transform .2s;
+}
+[aria-checked="true"] .switch { background: var(--green); }
+[aria-checked="true"] .switch::after { transform: translateX(20px); }
