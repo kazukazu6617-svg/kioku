@@ -336,21 +336,58 @@ label.cell { cursor: pointer; }
 [aria-checked="true"] .switch { background: var(--green); }
 [aria-checked="true"] .switch::after { transform: translateX(20px); }
 
-/* ===== きろく（庭・カレンダー・バッジ） ===== */
-:root { --sky: #dff3ee; --grass: #cfe6a4; --stamp1: #ffd3c4; --stamp2: #ffa58c; --stamp-ink: #5c1c0a; }
-@media (prefers-color-scheme: dark) { :root { --sky: #1f2f33; --grass: #2c3f22; --stamp1: #5a3328; --stamp2: #a34a33; --stamp-ink: #fff; } }
-.garden-card { padding: 16px; }
-.garden-top .cap { display: block; font-size: 13px; font-weight: 700; color: var(--label2); }
-.garden-top .num { font-size: 40px; line-height: 1.15; font-weight: 800; }
-.garden-top small { font-size: 16px; margin-left: 6px; color: var(--label2); }
-.garden {
-  display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-top: 10px; padding: 26px 8px 10px;
-  min-height: 96px; border-radius: 14px; background: linear-gradient(var(--sky) 44px, var(--grass) 44px);
-}
-.garden button { min-width: 0; }
-.garden button:active { transform: scale(1.15); }
-.garden svg { width: 100%; height: auto; }
-.garden-msg { text-align: center; font-weight: 700; font-size: 15px; padding: 12px 0; }
+/* ===== きろく（庭・図鑑・カレンダー・バッジ） ===== */
+:root { --sky: #dff3ee; }
+@media (prefers-color-scheme: dark) { :root { --sky: #1f2f33; } }
+.scene { width: 100%; height: auto; }
+.scene .plant { cursor: pointer; outline: none; }
+.scene .sway { transform-box: fill-box; transform-origin: 50% 100%; animation: sway 3.5s ease-in-out infinite alternate; }
+.scene .plant:active .sway { animation-duration: .25s; }
+.scene .cloud { animation: drift 24s ease-in-out infinite alternate; }
+.scene .balloon { animation: float 14s ease-in-out infinite alternate; }
+.scene .mill { transform-box: fill-box; transform-origin: center; animation: spin 14s linear infinite; }
+.scene .duck { animation: swim 9s ease-in-out infinite alternate; }
+.scene .twinkle { animation: twinkle 2.4s ease-in-out infinite alternate; }
+.scene .firefly { animation: twinkle 1.8s ease-in-out infinite alternate; }
+.scene .butterfly { animation: flutter 11s ease-in-out infinite alternate; }
+.scene .fall-bit { animation: drop 9s linear infinite; }
+@keyframes sway { from { transform: rotate(-3.5deg); } to { transform: rotate(3.5deg); } }
+@keyframes drift { to { transform: translateX(70px); } }
+@keyframes float { to { transform: translate(34px, -14px); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes swim { from { transform: translateX(-18px); } to { transform: translateX(16px); } }
+@keyframes twinkle { from { opacity: .15; } to { opacity: 1; } }
+@keyframes flutter { 35% { transform: translate(70px, -20px); } 70% { transform: translate(130px, 22px); } to { transform: translate(190px, -4px); } }
+@keyframes drop { to { transform: translate(16px, 306px); } }
+@media (prefers-reduced-motion: reduce) { .scene * { animation: none !important; } .scene .fall-bit { display: none; } }
+.garden-info { display: flex; justify-content: space-between; align-items: flex-end; padding: 14px 16px; gap: 10px; }
+.garden-info .cap { display: block; font-size: 13px; font-weight: 700; color: var(--label2); }
+.garden-info .num { font-size: 40px; line-height: 1.1; font-weight: 800; }
+.garden-info small { font-size: 16px; margin-left: 6px; color: var(--label2); }
+.garden-info .lv { text-align: right; font-size: 13px; color: var(--label2); padding-bottom: 4px; }
+.garden-info .lv b { display: block; font-size: 16px; color: var(--accent-ink); }
+.garden-card .stages { margin: 0 16px; padding-bottom: 14px; }
+.garden-card .cell { border-top: 1px solid var(--sep); }
+.mini-plant { width: 32px; flex: none; }
+.species { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 6px; padding: 16px 8px; text-align: center; font-size: 12px; font-weight: 700; }
+.species svg { width: 48px; margin: 0 auto 2px; }
+.species small { display: block; font-size: 12px; font-weight: 400; color: var(--label2); }
+.species .none { color: var(--label3); }
+.species .none svg { filter: brightness(0); opacity: .15; }
+@media (prefers-color-scheme: dark) { .species .none svg { filter: brightness(0) invert(1); } }
+.zukan { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 4px; padding: 14px 8px; }
+.zukan button { min-width: 0; font-size: 12px; text-align: center; }
+.zukan button:active { transform: scale(1.1); }
+.zukan svg { width: 52px; margin: 0 auto 2px; }
+.zukan span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
+.week { padding: 14px 16px; }
+.week-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 15px; }
+.week-head span { font-size: 13px; color: var(--label2); }
+.week-bars { display: grid; grid-template-columns: repeat(7, 1fr); align-items: end; height: 122px; text-align: center; font-size: 11px; color: var(--label2); }
+.week-bars small { display: block; font-size: 11px; color: var(--label); }
+.week-bars i { display: block; width: 62%; margin: 2px auto 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 40%, var(--cell)); }
+.week-bars .now { color: var(--accent-ink); font-weight: 700; }
+.week-bars .now i { background: var(--accent); }
 .stages { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--sep); padding-top: 12px; text-align: center; }
 .stages svg { width: 26px; height: 31px; margin: 0 auto 2px; }
 .stages b { display: block; font-size: 18px; }
@@ -366,21 +403,17 @@ label.cell { cursor: pointer; }
 .cal-nav svg { height: 16px; }
 .cal-nav.next svg { transform: scaleX(-1); }
 .cal-nav:disabled { color: var(--label3); opacity: .4; }
-.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-top: 6px; }
+.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; margin-top: 6px; }
 .cal-w { text-align: center; font-size: 11px; color: var(--label2); }
-.cal-d {
-  aspect-ratio: 1; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-  font-size: 13px; color: var(--label2); background: var(--fill);
-}
-.cal-d.future { background: none; color: var(--label3); }
-.cal-d.lv1, .cal-d.lv2, .cal-d.lv3 { color: var(--stamp-ink); font-weight: 700; }
-.cal-d.lv1 { background: var(--stamp1); }
-.cal-d.lv2 { background: var(--stamp2); }
-.cal-d.lv3 { background: var(--accent); color: #3a1208; }
-.cal-d.today { box-shadow: 0 0 0 2px var(--cell), 0 0 0 4px #7c5cff; }
-.cal-key { display: flex; align-items: center; justify-content: center; gap: 5px; margin-top: 14px; font-size: 11px; color: var(--label2); }
-.cal-key .cal-d { width: 12px; }
-.cal-key .cal-d + .cal-d, .cal-key .cal-d:not(:first-child) { margin-left: 8px; }
+.cal-d { position: relative; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--label2); }
+.cal-d b { position: relative; font-weight: 400; }
+.cal-d.on b { font-size: 11px; font-weight: 800; color: var(--label); }
+.cal-d svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cal-d.future { color: var(--label3); }
+.cal-d.today { box-shadow: inset 0 0 0 2px #7c5cff; border-radius: 12px; }
+.stamp-core { fill: var(--cell); }
+.cal-key { display: flex; align-items: center; justify-content: center; gap: 2px; margin-top: 10px; font-size: 11px; color: var(--label2); }
+.cal-key svg { width: 30px; height: 30px; margin-left: 6px; }
 .cell.goal { display: block; }
 .goal-row { display: flex; justify-content: space-between; font-size: 15px; }
 .goal-bar { display: block; height: 10px; border-radius: 99px; background: var(--accent-soft); overflow: hidden; margin-top: 8px; }
