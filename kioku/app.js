@@ -4,7 +4,7 @@
 // 復習間隔（日）。忘却曲線に沿って段階的に伸ばす。
 const INTERVALS = [1, 3, 7, 14, 30, 60, 120, 240, 365];
 const STORAGE_KEY = 'kioku.v1';
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.5.2';
 // フォルダの色（追加順に割り当てる）
 const FOLDER_COLORS = ['#7c5cff', '#ff6b4a', '#14b8c4', '#ffb020', '#22c55e', '#ff5c9a', '#3b82f6'];
 const CHEERS = ['いい調子です', 'この積み重ねが記憶になります', '今日もよくがんばりました', '明日の自分が楽になります', '記憶がしっかり育っています'];
@@ -189,7 +189,8 @@ function newLeftToday() {
 }
 function todayPlan() {
   const { review, fresh } = collectItems(today());
-  const left = newLeftToday();
+  // 今日追加した単語は上限に関係なく全部出す。順番待ちの単語は、上限に余りがある分だけ足す
+  const left = Math.max(newLeftToday(), fresh.filter(it => it.isNewToday).length);
   return { review, fresh: fresh.slice(0, left), waiting: Math.max(0, fresh.length - left) };
 }
 function dueItems(deckId) {
@@ -919,7 +920,7 @@ function viewSettings() {
         ${toggleCell('reverse', '日本語→英語でも出題')}
         ${toggleCell('speak', '答えを見たら発音を流す')}
       </div>
-      <div class="section-footer">「日本語→英語でも出題」をオンにすると、一度覚えた単語から逆向きでも出ます。</div></div>
+      <div class="section-footer">今日追加した単語は、1日の枚数に関係なく全部出ます。枚数の制限は、順番待ちの単語にかかります。<br>「日本語→英語でも出題」をオンにすると、一度覚えた単語から逆向きでも出ます。</div></div>
 
       <div class="section"><div class="section-header">フォルダ</div><div class="group">
         ${db.decks.map(d => `
