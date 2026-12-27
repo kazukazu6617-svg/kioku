@@ -4,7 +4,7 @@
 // 復習間隔（日）。忘却曲線に沿って段階的に伸ばす。
 const INTERVALS = [1, 3, 7, 14, 30, 60, 120, 240, 365];
 const STORAGE_KEY = 'kioku.v1';
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 // フォルダの色（追加順に割り当てる）
 const FOLDER_COLORS = ['#7c5cff', '#ff6b4a', '#14b8c4', '#ffb020', '#22c55e', '#ff5c9a', '#3b82f6'];
 const CHEERS = ['いい調子です', 'この積み重ねが記憶になります', '今日もよくがんばりました', '明日の自分が楽になります', '記憶がしっかり育っています'];
@@ -163,18 +163,19 @@ function collectItems(t) {
   const review = [], freshByDeck = {};
   const add = (c, dir) => {
     const st = stateOf(c, dir);
-    const it = { id: c.id, dir, deckId: c.deckId, due: st.due };
+    const it = { id: c.id, dir, deckId: c.deckId, due: st.due, isNewToday: c.created === t };
     if (st.reviews) review.push(it);
     else (freshByDeck[c.deckId] = freshByDeck[c.deckId] || []).push(it);
   };
   for (const c of db.cards) {
-    if (c.due <= t) add(c, 'f');
+    if (c.due <= t || !c.reviews) add(c, 'f');   // まだ復習していない単語は、登録した日から出す
     // 同じ単語の両方向が同じ日に並ぶと答えが分かってしまうので、逆向きは別の日に回す
     else if (reverseUnlocked(c) && c.lastReviewed !== t && stateOf(c, 'r').due <= t) add(c, 'r');
   }
-  // 新規はフォルダを順番に回して、1つのフォルダに偏らないようにする
+  // 今日追加した単語を先に出す。その中ではフォルダを順番に回して、1つのフォルダに偏らないようにする
   const fresh = [], lists = Object.values(freshByDeck);
   for (let i = 0; lists.some(l => i < l.length); i++) for (const l of lists) if (i < l.length) fresh.push(l[i]);
+  fresh.sort((a, b) => b.isNewToday - a.isNewToday);
   return { review, fresh };
 }
 function newLeftToday() {
@@ -199,6 +200,7 @@ function tomorrowCount(waiting) {
   const tm = addDays(today(), 1);
   let n = 0, fresh = waiting;
   for (const c of db.cards) {
+    if (!c.reviews) continue;   // 未復習の単語は順番待ち（waiting）に数えてある
     const dir = c.due === tm ? 'f' : reverseUnlocked(c) && stateOf(c, 'r').due === tm ? 'r' : null;
     if (!dir) continue;
     if (stateOf(c, dir).reviews) n++; else fresh++;
@@ -250,7 +252,7 @@ function newCard(deckId, q, a) {
   return {
     id: uid(), deckId, q, a,
     step: 0,                // INTERVALS の何段階目にいるか
-    due: addDays(t, 1),     // 新規カードは翌日から出題
+    due: t,                 // 新規カードは登録した日から出題
     created: t, updated: t, lastReviewed: null, reviews: 0,
   };
 }
@@ -416,7 +418,7 @@ function startSession(deckId, mode = 'due') {
   render(); window.scrollTo(0, 0);
 }
 // 予定外（まだ出題日が来ていない）か
-function isEarly(st) { return st.due > today(); }
+function isEarly(st) { return !!st.reviews && st.due > today(); }
 
 function viewReviewHome() {
   const plan = todayPlan();
@@ -438,7 +440,7 @@ function viewReviewHome() {
     </div>
     <div class="section-footer">明日の予定：約${tomorrowCount(plan.waiting)}枚${plan.waiting ? `<br>順番待ちの新しい単語：${plan.waiting}枚（1日${newLabel(setting('newPerDay'))}ずつ）` : ''}</div></div>`;
   if (allCount === 0) {
-    html += `<div class="empty"><b>カードを作ってみましょう</b>「追加」タブから登録できます。<br>登録したカードは「いつでも復習」ですぐに練習でき、翌日から予定にも入ります。</div>`;
+    html += `<div class="empty"><b>カードを作ってみましょう</b>「追加」タブから登録できます。<br>登録したカードは、すぐに今日の復習に入ります。</div>`;
     return { title: '復習', titleExtra: streakChip(), html };
   }
   html += `<div class="section"><div class="group">
@@ -741,7 +743,7 @@ function viewAdd() {
         <div class="cell input"><textarea class="field-area" id="aQ" placeholder="問題" ${noFix}></textarea></div>
         <div class="cell input"><textarea class="field-area" id="aA" placeholder="答え" ${noFix}></textarea></div>
       </div>
-      <div class="section-footer">追加したカードは「いつでも復習」ですぐ練習でき、翌日から今日の復習にも入ります。</div>
+      <div class="section-footer">追加したカードは、すぐに今日の復習に入ります。</div>
       <div style="margin-top:16px"><button class="btn" data-act="addOne">追加</button></div></div>
 
       <div class="section"><div class="section-header">まとめて登録</div><div class="group">
@@ -1041,9 +1043,9 @@ document.addEventListener('click', async e => {
       save(); editingId = null; render(); return hud('保存しました');
     }
     case 'resetCard': {
-      if (!confirm('このカードを新規の状態に戻します。明日から出題されます。')) return;
+      if (!confirm('このカードを新規の状態に戻します。今日の復習に入ります。')) return;
       const c = db.cards.find(x => x.id === editingId);
-      c.step = 0; c.due = addDays(today(), 1); c.reviews = 0; c.lastReviewed = null;
+      c.step = 0; c.due = today(); c.reviews = 0; c.lastReviewed = null;
       for (const k of ['rev', 'first', 'miss', 'ok', 'okDay', 'best', 'bloom']) delete c[k];
       save(); render(); return hud('リセットしました');
     }
