@@ -4,7 +4,7 @@
 // 復習間隔（日）。忘却曲線に沿って段階的に伸ばす。
 const INTERVALS = [1, 3, 7, 14, 30, 60, 120, 240, 365];
 const STORAGE_KEY = 'kioku.v1';
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.5.0';
 // フォルダの色（追加順に割り当てる）
 const FOLDER_COLORS = ['#7c5cff', '#ff6b4a', '#14b8c4', '#ffb020', '#22c55e', '#ff5c9a', '#3b82f6'];
 const CHEERS = ['いい調子です', 'この積み重ねが記憶になります', '今日もよくがんばりました', '明日の自分が楽になります', '記憶がしっかり育っています'];
@@ -23,6 +23,8 @@ const ICON = {
   cards: () => `<svg width="28" height="24" viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="5" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="5" cy="18" r="1.4" fill="currentColor" stroke="none"/><path d="M10 6h14M10 12h14M10 18h14"/></svg>`,
   add: f => `<svg width="28" height="24" viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="14" cy="12" r="10" ${f ? 'fill="currentColor"' : ''}/><path d="M14 7v10M9 12h10" stroke="${f ? 'var(--bar)' : 'currentColor'}" stroke-width="2"/></svg>`,
   settings: () => `<svg width="28" height="24" viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h20M4 12h20M4 18h20"/><circle cx="10" cy="6" r="2.6" fill="var(--bar)"/><circle cx="18" cy="12" r="2.6" fill="var(--bar)"/><circle cx="8" cy="18" r="2.6" fill="var(--bar)"/></svg>`,
+  record: f => `<svg width="28" height="24" viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 22v-8M14 20q-7 0-7-5 7 0 7 5zM14 19q0-5 7-5 0 5-7 5z" ${f ? 'fill="currentColor"' : ''}/><circle cx="14" cy="7" r="5" ${f ? 'fill="currentColor"' : ''}/></svg>`,
+  lock: `<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="9" width="12" height="8" rx="2"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>`,
   chev: `<svg class="chev" width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 1.5 6.5 6.5l-5 5"/></svg>`,
   back: `<svg width="12" height="20" viewBox="0 0 12 20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2 2 10l8 8"/></svg>`,
   search: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6.8" cy="6.8" r="5.3"/><path d="m10.8 10.8 3.7 3.7"/></svg>`,
@@ -327,6 +329,7 @@ const TABS = [
   { key: 'review', label: '復習' },
   { key: 'cards', label: 'カード' },
   { key: 'add', label: '追加' },
+  { key: 'record', label: 'きろく' },
   { key: 'settings', label: '設定' },
 ];
 let currentTab = 'review';
@@ -349,7 +352,7 @@ document.getElementById('tabbar').addEventListener('click', e => {
   if (!b) return;
   if (b.dataset.tab === currentTab && !session && !editingId) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   currentTab = b.dataset.tab;
-  session = null; editingId = null; stopSpeak();
+  session = null; editingId = null; recordMonth = null; stopSpeak();
   render(); window.scrollTo(0, 0);
 });
 
@@ -359,6 +362,7 @@ function render() {
   if (currentTab === 'review') v = session ? viewSession() : viewReviewHome();
   else if (currentTab === 'cards') v = editingId ? viewEdit() : viewCards();
   else if (currentTab === 'add') v = viewAdd();
+  else if (currentTab === 'record') v = viewRecord();
   else v = viewSettings();
   document.getElementById('navTitle').textContent = v.title;
   document.getElementById('navLeft').innerHTML = v.left || '';
@@ -407,7 +411,7 @@ function startSession(deckId, mode = 'due') {
     }
     queue = Object.keys(groups).sort().flatMap(k => shuffle(groups[k]));
   }
-  session = { deckId, mode, queue, again: new Set(), total: queue.length, revealed: false };
+  session = { deckId, mode, queue, again: new Set(), total: queue.length, revealed: false, grown: 0, bloomed: 0 };
   cardAnim = 'enter';
   render(); window.scrollTo(0, 0);
 }
@@ -463,6 +467,13 @@ function faceHtml(cls, text) {
     ? `<button class="speak" data-act="speak" data-text="${esc(text)}" aria-label="発音を聞く">${ICON.speaker}</button>` : '';
   return `<div class="${cls}">${esc(text)}${btn}</div>`;
 }
+// 復習を終えた画面に出す、今回育った単語
+function growthHtml() {
+  const { bloomed, grown } = session;
+  if (!bloomed && !grown) return '';
+  const item = (stage, text) => `<span>${plantSvg(stage, stage === FLOWER ? 1 : 0)}${text}</span>`;
+  return `<div class="growth">${bloomed ? item(FLOWER, `花が${bloomed}つ咲きました`) : ''}${grown ? item(1, `${grown}枚の単語が育ちました`) : ''}</div>`;
+}
 function viewSession() {
   const left = `<button class="nav-btn" data-act="quit">終了</button>`;
   while (session.queue.length && !cardById(session.queue[0].id)) session.queue.shift();
@@ -473,8 +484,10 @@ function viewSession() {
       title: '', solid: true, left: '',
       html: `<div class="done"><div class="medal">${ICON.star}</div>
         <h2>おつかれさま！</h2><p>${done}枚の復習が終わりました。<br>${cheer}。</p>
+        ${growthHtml()}
         ${streakChip()}
-        <button class="btn" data-act="home">閉じる</button></div>`,
+        <button class="btn" data-act="home">閉じる</button>
+        <button class="btn soft" style="margin-top:12px" data-act="openRecord">きろくを見る</button></div>`,
       after: confetti,
     };
   }
@@ -560,6 +573,7 @@ function gradeCurrent(grade) {
   if (card) {
     const t = today();
     const st = stateForWrite(card, it.dir);
+    const stageBefore = stageOf(card), bestBefore = bestStep(card);
     if (!isEarly(st)) {
       st.due = addDays(t, intervalFor(st.step, grade));
       st.step = nextStep(st.step, grade);
@@ -574,6 +588,13 @@ function gradeCurrent(grade) {
     st.lastReviewed = t;
     st.reviews = (st.reviews || 0) + 1;
     card.updated = t;
+    if (it.dir === 'f') {
+      card.best = Math.max(bestBefore, card.step);   // 1日に戻っても、育った段階は残す
+      const stage = stageOf(card);
+      if (stage > stageBefore) {
+        if (stage === FLOWER) { card.bloom = t; session.bloomed++; } else session.grown++;
+      }
+    }
     recordReview();
     save();
   }
@@ -734,6 +755,148 @@ function viewAdd() {
   };
 }
 
+/* ===== きろく（単語の庭・カレンダー・バッジ） ===== */
+// これまでに到達した一番長い間隔で育ち具合を決める。まちがえても下がらない
+const STAGES = [
+  { label: '種', note: 'まだ復習していない' },
+  { label: '芽', note: '覚えはじめ' },
+  { label: '葉', note: '7日以上あけて復習' },
+  { label: '花', note: '30日以上あけて復習' },
+];
+const FLOWER = STAGES.length - 1;
+function bestStep(card) { return Math.max(card.best || 0, card.step || 0); }
+function stageOf(card) {
+  if (!card.reviews) return 0;
+  const days = INTERVALS[bestStep(card)];
+  return days >= 30 ? 3 : days >= 7 ? 2 : 1;
+}
+// 育った単語を「難しい」で1日に戻したあと、次に答えられるまで
+function isThirsty(card) { return stageOf(card) >= 2 && card.step === 0; }
+
+function hashOf(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+const PETALS = ['#ff6b4a', '#ff5c9a', '#7c5cff', '#ffb020'];
+function plantSvg(stage, hash = 0, thirsty = false) {
+  const stem = thirsty ? '#a89a5b' : '#4d9a2a';
+  let g = '';
+  if (stage === 0) g = '<ellipse cx="20" cy="43" rx="5" ry="3.6" fill="#8a5a2b"/>';
+  else if (stage === 1) g = `<path d="M20 45V34M20 36q-8 0-8-8 8 0 8 8zM20 34q0-8 8-8 0 8-8 8z" fill="${stem}" stroke="${stem}" stroke-width="2" stroke-linejoin="round"/>`;
+  else {
+    g = `<path d="M20 45V${stage === 3 ? 18 : 15}" stroke="${stem}" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="M20 40q-10 0-11-9 10 0 11 9zM20 33q0-9 11-10 0 10-11 10z" fill="${stem}"/>`;
+    if (stage === 2) g += `<path d="M20 26q-8-1-8-9 8 1 8 9zM20 20q-4-6 0-12 4 6 0 12z" fill="${stem}"/>`;
+    else {
+      const c = PETALS[hash % PETALS.length];
+      for (let i = 0; i < 5; i++) g += `<circle cx="${(20 + 6.4 * Math.sin(i * 1.2566)).toFixed(1)}" cy="${(14 - 6.4 * Math.cos(i * 1.2566)).toFixed(1)}" r="5.2" fill="${c}"/>`;
+      g += `<circle cx="20" cy="14" r="4" fill="${c === '#ffb020' ? '#a3570a' : '#ffe08a'}"/>`;
+    }
+  }
+  if (thirsty) g = `<g transform="rotate(14 20 45)" opacity=".8">${g}</g><path d="M34 22q-4.5 5.5-4.5 8.5a4.5 4.5 0 0 0 9 0q0-3-4.5-8.5z" fill="#3b82f6"/>`;
+  return `<svg viewBox="0 0 40 48" aria-hidden="true">${g}</svg>`;
+}
+
+// 庭に並べる単語を選ぶ。枚数が多いときは、育ち具合の割合に合わせて間引く
+const GARDEN_MAX = 35;
+function gardenCards() {
+  const by = STAGES.map(() => []);
+  const list = db.cards.map(c => ({ c, h: hashOf(c.id) })).sort((a, b) => a.h - b.h);
+  for (const x of list) by[stageOf(x.c)].push(x);
+  if (list.length <= GARDEN_MAX) return list;
+  const quota = by.map(l => l.length ? Math.max(1, Math.floor(l.length / list.length * GARDEN_MAX)) : 0);
+  let left = GARDEN_MAX - quota.reduce((a, b) => a + b, 0);
+  for (let i = FLOWER; left > 0; i = (i + FLOWER) % STAGES.length) if (quota[i] < by[i].length) { quota[i]++; left--; }
+  while (left < 0) { quota[quota.indexOf(Math.max(...quota))]--; left++; }
+  // 今日咲いた花と、水やりが必要な単語は優先して見せる
+  const t = today(), pri = x => (x.c.bloom === t || isThirsty(x.c) ? 0 : 1);
+  return by.flatMap((l, i) => l.sort((a, b) => pri(a) - pri(b)).slice(0, quota[i])).sort((a, b) => a.h - b.h);
+}
+
+function recordStats() {
+  const h = db.history || {};
+  const days = Object.keys(h).filter(d => h[d]).sort();
+  let longest = 0, run = 0, prev = null, total = 0;
+  for (const d of days) {
+    run = prev && addDays(prev, 1) === d ? run + 1 : 1;
+    longest = Math.max(longest, run); prev = d; total += h[d];
+  }
+  return { days, longest, total, flowers: db.cards.filter(c => stageOf(c) === FLOWER).length };
+}
+
+const BADGES = [
+  ...[3, 7, 30, 100, 365].map(n => ({ type: 'streak', n, label: `${n}日連続` })),
+  ...[1, 10, 50, 100, 300].map(n => ({ type: 'flower', n, label: n === 1 ? 'はじめての花' : `花${n}` })),
+  ...[100, 1000].map(n => ({ type: 'total', n, label: `復習${n}回` })),
+];
+function goalHtml(label, now, next, unit) {
+  return `<div class="cell goal"><span class="goal-row"><span>${label}</span><b>あと${next - now}${unit}</b></span>
+    <span class="goal-bar"><span style="width:${Math.min(100, Math.round(now / next * 100))}%"></span></span></div>`;
+}
+
+let recordMonth = null;   // 'YYYY-MM'。null は今月
+function calendarHtml(stats) {
+  const t = today(), h = db.history || {};
+  const cur = t.slice(0, 7), first = (stats.days[0] || t).slice(0, 7);
+  const month = recordMonth || cur;
+  const [y, m] = month.split('-').map(Number);
+  const lead = new Date(y, m - 1, 1).getDay(), last = new Date(y, m, 0).getDate();
+  let cells = '日月火水木金土'.split('').map(d => `<span class="cal-w">${d}</span>`).join('') + '<span></span>'.repeat(lead);
+  let stamped = 0;
+  for (let d = 1; d <= last; d++) {
+    const key = `${month}-${String(d).padStart(2, '0')}`;
+    const n = h[key] || 0;
+    if (n) stamped++;
+    const lv = n >= 20 ? 3 : n >= 10 ? 2 : n ? 1 : 0;
+    cells += `<span class="cal-d lv${lv} ${key === t ? 'today' : ''} ${key > t ? 'future' : ''}" aria-label="${m}月${d}日 ${n}枚">${d}</span>`;
+  }
+  const nav = (dir, on, label) => `<button class="cal-nav ${dir > 0 ? 'next' : ''}" data-act="recordMonth" data-dir="${dir}" aria-label="${label}" ${on ? '' : 'disabled'}>${ICON.back}</button>`;
+  return `<div class="cal-head">${nav(-1, month > first, '前の月')}<b>${y}年${m}月<small>${stamped}日復習</small></b>${nav(1, month < cur, '次の月')}</div>
+    <div class="cal">${cells}</div>
+    <div class="cal-key"><span class="cal-d lv1"></span>1枚〜<span class="cal-d lv2"></span>10枚〜<span class="cal-d lv3"></span>20枚〜</div>`;
+}
+
+function viewRecord() {
+  const stats = recordStats();
+  const counts = STAGES.map((_, i) => db.cards.filter(c => stageOf(c) === i).length);
+  const thirsty = db.cards.filter(isThirsty).length;
+  const bloomed = db.cards.filter(c => c.bloom === today()).length;
+  const { n: streak } = streakDays();
+  const total = db.cards.length;
+  const plants = gardenCards();
+  const doneToday = (db.history || {})[today()] || 0;
+  const msg = bloomed ? `今日は花が${bloomed}つ咲きました` : doneToday ? `今日は${doneToday}回復習しました` : total ? '今日の復習で庭を育てましょう' : 'カードを登録すると、ここに種が植わります';
+  let html = `<div class="section"><div class="group garden-card">
+      <div class="garden-top"><span><span class="cap">咲いた単語</span><span class="num">${counts[FLOWER]}<small>/ ${total}</small></span></span></div>
+      <div class="garden">${plants.map(({ c, h }) =>
+        `<button data-act="plant" data-id="${c.id}" aria-label="${esc(c.q)}：${STAGES[stageOf(c)].label}">${plantSvg(stageOf(c), h, isThirsty(c))}</button>`).join('')}</div>
+      <div class="garden-msg">${msg}</div>
+      <div class="stages">${STAGES.map((s, i) => `<span>${plantSvg(i)}<b>${counts[i]}</b><small>${s.label}</small></span>`).join('')}</div>
+    </div>
+    <div class="section-footer">${total > plants.length ? `${total}枚のうち${plants.length}枚を並べています。` : ''}${total ? '草花を押すと単語が見られます。芽は覚えはじめ、葉は7日以上、花は30日以上あけて復習する単語です。' : ''}${thirsty ? `<br>水やりが必要：${thirsty}枚（次に予定の復習で「普通」か「簡単」なら元気に戻ります）` : ''}</div></div>`;
+
+  html += `<div class="section"><div class="section-header">カレンダー</div>
+    <div class="record-nums"><div><b>${streak}<small>日</small></b>連続</div><div><b>${stats.longest}<small>日</small></b>最長記録</div><div><b>${stats.days.length}<small>日</small></b>合計</div></div>
+    <div class="group cal-card">${calendarHtml(stats)}</div></div>`;
+
+  const value = { streak: stats.longest, flower: stats.flowers, total: stats.total };
+  const nextStreak = BADGES.find(b => b.type === 'streak' && b.n > stats.longest);
+  const nextFlower = BADGES.find(b => b.type === 'flower' && b.n > stats.flowers);
+  const icon = { streak: ICON.flame, flower: plantSvg(FLOWER, 1), total: ICON.cards() };
+  html += `<div class="section"><div class="section-header">次の目標</div><div class="group">
+      ${nextStreak ? goalHtml(`${nextStreak.n}日連続`, streak, nextStreak.n, '日') : ''}
+      ${nextFlower ? goalHtml(nextFlower.n === 1 ? 'はじめての花' : `花を${nextFlower.n}咲かせる`, stats.flowers, nextFlower.n, '枚') : ''}
+      ${!nextStreak && !nextFlower ? '<div class="cell">すべて達成しました</div>' : ''}
+    </div></div>
+    <div class="section"><div class="section-header">バッジ（${BADGES.filter(b => value[b.type] >= b.n).length} / ${BADGES.length}）</div>
+    <div class="group badges">${BADGES.map(b => {
+      const got = value[b.type] >= b.n;
+      return `<div class="bdg ${got ? 'got ' + b.type : ''}"><span>${got ? icon[b.type] : ICON.lock}</span>${b.label}</div>`;
+    }).join('')}</div></div>`;
+  return { title: 'きろく', titleExtra: streakChip(), html };
+}
+
 /* ===== 設定（フォルダ・バックアップ） ===== */
 const NEW_OPTIONS = [5, 10, 20, 30, 50, 9999];
 function newLabel(n) { return n >= 9999 ? '制限なし' : n + '枚'; }
@@ -854,6 +1017,19 @@ document.addEventListener('click', async e => {
     case 'quit':
     case 'home': session = null; stopSpeak(); render(); return window.scrollTo(0, 0);
 
+    case 'openRecord': session = null; currentTab = 'record'; stopSpeak(); render(); return window.scrollTo(0, 0);
+    case 'plant': {
+      const c = cardById(el.dataset.id);
+      return hud(`${c.q}　${c.a}`, false);
+    }
+    case 'recordMonth': {
+      const [y, m] = (recordMonth || today().slice(0, 7)).split('-').map(Number);
+      recordMonth = ymd(new Date(y, m - 1 + Number(el.dataset.dir), 1)).slice(0, 7);
+      const card = document.querySelector('.cal-card');
+      card.innerHTML = calendarHtml(recordStats());
+      return;
+    }
+
     case 'edit': editingId = el.dataset.id; render(); return window.scrollTo(0, 0);
     case 'cancelEdit': editingId = null; return render();
     case 'saveEdit': {
@@ -868,7 +1044,7 @@ document.addEventListener('click', async e => {
       if (!confirm('このカードを新規の状態に戻します。明日から出題されます。')) return;
       const c = db.cards.find(x => x.id === editingId);
       c.step = 0; c.due = addDays(today(), 1); c.reviews = 0; c.lastReviewed = null;
-      for (const k of ['rev', 'first', 'miss', 'ok', 'okDay']) delete c[k];
+      for (const k of ['rev', 'first', 'miss', 'ok', 'okDay', 'best', 'bloom']) delete c[k];
       save(); render(); return hud('リセットしました');
     }
     case 'deleteCard': {
