@@ -339,7 +339,9 @@ label.cell { cursor: pointer; }
 /* ===== きろく（庭・図鑑・カレンダー・バッジ） ===== */
 :root { --sky: #dff3ee; }
 @media (prefers-color-scheme: dark) { :root { --sky: #1f2f33; } }
-.scene { width: 100%; height: auto; }
+.scene-scroll { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.scene-scroll::-webkit-scrollbar { display: none; }
+.scene { display: block; width: 300%; height: auto; }
 .scene .plant { cursor: pointer; outline: none; }
 .scene .sway { transform-box: fill-box; transform-origin: 50% 100%; animation: sway 3.5s ease-in-out infinite alternate; }
 .scene .plant:active .sway { animation-duration: .25s; }

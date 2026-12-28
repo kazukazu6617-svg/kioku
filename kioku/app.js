@@ -4,7 +4,7 @@
 // 育ち具合（芽・葉・花）を決める段階の区切り（日）。次の復習日は FSRS で計算する。
 const INTERVALS = [1, 3, 7, 14, 30, 60, 120, 240, 365];
 const STORAGE_KEY = 'kioku.v1';
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 // フォルダの色（追加順に割り当てる）
 const FOLDER_COLORS = ['#7c5cff', '#ff6b4a', '#14b8c4', '#ffb020', '#22c55e', '#ff5c9a', '#3b82f6'];
 const CHEERS = ['いい調子です', 'この積み重ねが記憶になります', '今日もよくがんばりました', '明日の自分が楽になります', '記憶がしっかり育っています'];
@@ -862,11 +862,16 @@ function plantSvg(stage, hash = 0, thirsty = false) {
 
 // 庭に並べる単語を選ぶ。枚数が多いときは、育ち具合の割合に合わせて間引く
 // 位置は [x, y, 大きさ]。手前（下）ほど大きい
-const SLOTS = [
+const CENTER_SLOTS = [
   [40, 282, 1.35], [256, 284, 1.35], [90, 286, 1.3], [208, 286, 1.3], [62, 246, 1.1], [240, 248, 1.1], [24, 240, 1.1], [278, 252, 1.1],
   [98, 250, 1.05], [203, 250, 1.05], [56, 208, .88], [232, 214, .88], [22, 202, .85], [272, 214, .88], [92, 214, .85], [196, 212, .85],
   [208, 182, .7], [262, 184, .7], [172, 176, .66], [48, 172, .62], [24, 162, .6], [182, 152, .58],
 ];
+// 左右に広がる庭（1画面=幅300）。小道がないので真ん中にも植える
+const SIDE_SLOTS = [[150, 285, 1.35], [122, 247, 1.1], [168, 246, 1.1], [150, 212, .88], [118, 206, .85],
+  ...CENTER_SLOTS.filter(([, y]) => y >= 180)].sort((a, b) => b[1] - a[1]);
+// まず中央に植え、あふれた分を左右へ交互に植える
+const SLOTS = [...CENTER_SLOTS, ...SIDE_SLOTS.flatMap(([x, y, z]) => [[-x, y, z], [300 + x, y, z]])];
 const GARDEN_MAX = SLOTS.length;
 function gardenCards() {
   const by = STAGES.map(() => []);
@@ -908,28 +913,39 @@ const TREE = { spring: '#ffb3cc', summer: '#3f8f35', autumn: '#e8772e', winter: 
 function sceneSvg(plants, level, time = timeOfDay(), season = seasonOf()) {
   const sky = SKY[time], land = LAND[season], night = time === 'night', snow = season === 'winter';
   const has = n => level >= n;
-  let s = `<rect width="300" height="292" fill="${sky.sky}"/>`;
-  if (night) for (let i = 0; i < 24; i++) s += `<circle ${i % 4 ? '' : 'class="twinkle"'} cx="${(i * 71 + 20) % 300}" cy="${(i * 37 + 8) % 88}" r="${i % 3 ? 1 : 1.7}" fill="#f1eeff"/>`;
+  // 景色は x=-300〜600 の3画面分。中央（0〜300）に建物などを置く
+  const HILL = 'M-300 92Q-210 60-120 96T0 108Q60 62 130 100T300 84Q380 41 450 84T600 88V292H-300Z';
+  const trees = has(5) ? [[21, 94, 1], [-262, 100, 1.1], [-222, 108, .85], [-120, 106, 1], [-76, 112, .75], [372, 92, .85], [548, 98, 1.1], [584, 108, .8]] : [];
+  const crown = ([x, y, k]) => [[x, y, 17 * k], [x - 11 * k, y + 9 * k, 10 * k], [x + 12 * k, y + 9 * k, 10 * k]];
+  let s = `<rect x="-300" width="900" height="292" fill="${sky.sky}"/>`;
+  if (night) for (let i = 0; i < 72; i++) s += `<circle ${i % 4 ? '' : 'class="twinkle"'} cx="${(i * 71 + 20) % 900 - 300}" cy="${(i * 37 + 8) % 88}" r="${i % 3 ? 1 : 1.7}" fill="#f1eeff"/>`;
   s += `<circle cx="${sky.sun[0]}" cy="${sky.sun[1]}" r="18" fill="${sky.sun[2]}"/>`;
   if (night) s += `<circle cx="${sky.sun[0] - 8}" cy="${sky.sun[1] - 5}" r="15" fill="${sky.sky}"/>`;
   if (has(10)) ['#ff6b4a', '#ffb020', '#7ccf6b', '#4aa3f0', '#8f7bff'].forEach((c, i) => { s += `<circle cx="150" cy="140" r="${122 - i * 5}" fill="none" stroke="${c}" stroke-width="5" opacity="${night ? .35 : .7}"/>`; });
-  s += `<g class="cloud" fill="${sky.cloud}"><ellipse cx="60" cy="40" rx="24" ry="9"/><ellipse cx="72" cy="33" rx="14" ry="10"/><ellipse cx="160" cy="24" rx="18" ry="6"/><ellipse cx="152" cy="20" rx="9" ry="7"/></g>`;
+  s += `<g class="cloud" fill="${sky.cloud}"><ellipse cx="60" cy="40" rx="24" ry="9"/><ellipse cx="72" cy="33" rx="14" ry="10"/><ellipse cx="160" cy="24" rx="18" ry="6"/><ellipse cx="152" cy="20" rx="9" ry="7"/>${[[-210, 34], [-70, 22], [365, 26], [500, 44]].map(([x, y]) => `<ellipse cx="${x}" cy="${y}" rx="24" ry="8"/><ellipse cx="${x + 9}" cy="${y - 7}" rx="13" ry="9"/>`).join('')}</g>`;
   if (has(9)) s += '<g class="balloon"><path d="M112 58l4 12h8l4-12" fill="none" stroke="#7a4a1a"/><rect x="115" y="69" width="10" height="7" rx="1.5" fill="#a9713c"/><circle cx="120" cy="44" r="17" fill="#ff5c7a"/><ellipse cx="120" cy="44" rx="7" ry="17" fill="#ffe08a"/></g>';
-  s += `<path d="M0 108Q60 62 130 100T300 84V292H0Z" fill="${land[0]}"/>`;
+  s += `<path d="${HILL}" fill="${land[0]}"/>`;
   if (has(8)) s += `<path d="M203 104l4-36h10l4 36z" fill="#fff6e6"/><path d="M205 69l7-9 7 9z" fill="#c2503a"/><g class="mill"><circle cx="212" cy="70" r="24" fill="none"/>${[0, 90, 180, 270].map(a => `<path d="M212 70v-24h7v18z" fill="#fff" stroke="#b99b72" stroke-width=".8" transform="rotate(${a} 212 70)"/>`).join('')}</g>`;
-  s += `<path d="M0 132Q90 104 180 128T300 120V292H0Z" fill="${land[1]}"/>`;
+  s += `<path d="M-300 124Q-240 100-165 130T0 132Q90 104 180 128T300 120Q330 88 440 124T600 116V292H-300Z" fill="${land[1]}"/>`;
   if (has(3)) { s += '<path d="M112 116H196M112 122H196" stroke="#fff" stroke-width="2.2"/>'; for (let x = 114; x < 196; x += 13) s += `<rect x="${x}" y="110" width="4" height="18" rx="1.5" fill="#fff"/>`; }
-  if (has(5)) s += `<path d="M18 134V104h6v30z" fill="#8a5a2b"/><circle cx="21" cy="94" r="17" fill="${TREE[season]}"/><circle cx="10" cy="103" r="10" fill="${TREE[season]}"/><circle cx="33" cy="103" r="10" fill="${TREE[season]}"/>`;
-  s += `<path d="M0 190Q120 164 300 184V292H0Z" fill="${land[2]}"/>`;
+  for (const t of trees) {
+    const [x, y, k] = t;
+    s += `<path d="M${x - 3 * k} ${y + 40 * k}v${-30 * k}h${6 * k}v${30 * k}z" fill="#8a5a2b"/>` + crown(t).map(([cx, cy, cr]) => `<circle cx="${cx}" cy="${cy}" r="${cr}" fill="${TREE[season]}"/>`).join('');
+  }
+  s += `<path d="M-300 186Q-120 216 0 190Q120 164 300 184Q450 201 600 178V292H-300Z" fill="${land[2]}"/>`;
+  // 左右の茂み
+  for (const [x, y] of [[-278, 172], [-168, 176], [-34, 170], [345, 176], [495, 178], [575, 170]]) s += `<path d="M${x - 17} ${y}a9 9 0 0 1 8-12a11 11 0 0 1 19-1a9 9 0 0 1 8 13z" fill="${snow ? '#fff' : land[2]}" stroke="${land[1]}" stroke-width="1.5"/>`;
   if (has(2)) s += `<path d="M78 124Q96 160 150 186T176 292H124Q128 220 108 186T64 124Z" fill="${snow ? '#fff' : '#efd9ab'}"/>`;
   if (has(6)) s += `<rect x="86" y="74" width="7" height="14" fill="#a9713c"/><rect x="50" y="90" width="42" height="36" fill="#fff1d8"/><path d="M42 92L71 67l29 25z" fill="${snow ? '#fff' : '#e2603c'}" ${snow ? 'stroke="#cfdeec"' : ''}/><path d="M65 126v-15a6 6 0 0 1 12 0v15z" fill="#8a5a2b"/>`;
+  // 池から右の庭へ流れる小川
+  if (has(4)) s += `<path d="M262 151Q350 136 430 153T606 148" fill="none" stroke="${snow ? '#c5e2f7' : '#6db5ea'}" stroke-width="11"/><path class="ripple" d="M330 146h15M392 148h13M505 158h16" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".8"/><path d="M418 160Q431 134 446 162" fill="none" stroke="#a9713c" stroke-width="7"/><path d="M416 151Q431 126 448 153" fill="none" stroke="#8a5a2b" stroke-width="2.5"/>`;
   if (has(4)) s += `<ellipse cx="236" cy="150" rx="41" ry="14" fill="${snow ? '#c5e2f7' : '#6db5ea'}"/><path class="ripple" d="M212 148h16M240 155h18" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".8"/>`;
   if (has(7)) s += '<g class="duck"><ellipse cx="236" cy="146" rx="9" ry="5.5" fill="#fff"/><circle cx="243" cy="139" r="4.5" fill="#fff"/><path d="M247 138l5 1.5-5 1.500z" fill="#ffb020"/><circle cx="244" cy="138" r=".9" fill="#2b2140"/></g>';
   if (night) {
     // 地面と建物をまとめて1つの形で暗くする（重なりが二重に暗くならないように）
     const disc = (x, y, r) => `M${x - r} ${y}a${r} ${r} 0 1 1 ${2 * r} 0a${r} ${r} 0 1 1 ${-2 * r} 0z`;
-    const dark = 'M0 108Q60 62 130 100T300 84V292H0Z' + (has(3) ? 'M114 110h4v18h-4zM127 110h4v18h-4zM140 110h4v18h-4zM153 110h4v18h-4zM166 110h4v18h-4zM179 110h4v18h-4zM192 110h4v18h-4z' : '')
-      + (has(5) ? disc(21, 94, 17) + disc(10, 103, 10) + disc(33, 103, 10) : '')
+    const dark = HILL + (has(3) ? 'M114 110h4v18h-4zM127 110h4v18h-4zM140 110h4v18h-4zM153 110h4v18h-4zM166 110h4v18h-4zM179 110h4v18h-4zM192 110h4v18h-4z' : '')
+      + trees.flatMap(crown).map(c => disc(...c)).join('')
       + (has(6) ? 'M42 92L71 67l29 25zM86 74h7v14h-7z' : '') + (has(8) ? 'M203 104l4-36h10l4 36z' : '');
     s += `<path d="${dark}" fill="#191650" opacity=".45"/>`;
   }
@@ -938,13 +954,13 @@ function sceneSvg(plants, level, time = timeOfDay(), season = seasonOf()) {
   s += plants.map((p, i) => ({ ...p, at: SLOTS[i] })).sort((a, b) => a.at[1] - b.at[1]).map(({ c, h, at }) =>
     `<g class="plant" data-act="plant" data-id="${c.id}" role="button" aria-label="${esc(c.q)}：${STAGES[stageOf(c)].label}" transform="translate(${at[0]} ${at[1]}) scale(${at[2]})"><rect x="-15" y="-44" width="30" height="47" fill="transparent"/><g ${stageOf(c) ? `class="sway" style="animation-delay:-${h % 35 / 10}s"` : ''}>${plantG(stageOf(c), h, isThirsty(c))}</g></g>`).join('');
   s += '<g pointer-events="none">';
-  if (season === 'summer' ? night : false) for (let i = 0; i < 10; i++) s += `<circle class="firefly" style="animation-delay:-${i * .7}s" cx="${(i * 53 + 20) % 280}" cy="${150 + i * 31 % 110}" r="2.3" fill="#f5f08a"/>`;
+  if (season === 'summer' ? night : false) for (let i = 0; i < 24; i++) s += `<circle class="firefly" style="animation-delay:-${i * .7}s" cx="${(i * 53 + 20) % 880 - 290}" cy="${150 + i * 31 % 110}" r="2.3" fill="#f5f08a"/>`;
   else if (season !== 'summer') {
     const c = { winter: '#fff', spring: '#ffb3cc', autumn: '#e8772e' }[season];
-    for (let i = 0; i < (snow ? 26 : 9); i++) s += `<ellipse class="fall-bit" style="animation-delay:-${(i * 1.7 % 9).toFixed(1)}s" cx="${(i * 83 + 11) % 300}" cy="-6" rx="${snow ? 1.6 + i % 2 * .7 : 3.2}" ry="${snow ? 1.6 + i % 2 * .7 : 2}" fill="${c}"/>`;
+    for (let i = 0; i < (snow ? 66 : 27); i++) s += `<ellipse class="fall-bit" style="animation-delay:-${(i * 1.7 % 9).toFixed(1)}s" cx="${(i * 83 + 11) % 900 - 300}" cy="-6" rx="${snow ? 1.6 + i % 2 * .7 : 3.2}" ry="${snow ? 1.6 + i % 2 * .7 : 2}" fill="${c}"/>`;
   }
   if (!night && !snow) s += '<g class="butterfly"><ellipse cx="66" cy="167" rx="5" ry="6" fill="#ff5c9a"/><ellipse cx="74" cy="167" rx="5" ry="6" fill="#ff5c9a"/><path d="M70 163v11" stroke="#4b1528" stroke-width="1.6" stroke-linecap="round"/></g>';
-  return `<svg class="scene" viewBox="0 0 300 292" role="group" aria-label="単語の庭">${s}</g></svg>`;
+  return `<div class="scene-scroll"><svg class="scene" viewBox="-300 0 900 292" role="group" aria-label="単語の庭">${s}</g></svg></div>`;
 }
 
 function recordStats() {
@@ -1053,7 +1069,7 @@ function viewRecord() {
       <div class="stages">${STAGES.map((s, i) => `<span>${plantSvg(i)}<b>${counts[i]}</b><small>${s.label}</small></span>`).join('')}</div>
       <button class="cell tap action" data-act="openZukan"><span class="grow">花の図鑑を見る</span>${ICON.chev}</button>
     </div>
-    <div class="section-footer">${total ? `${total > plants.length ? `${total}枚のうち${plants.length}枚を植えています。` : ''}草花を押すと単語が見られます。葉は7日以上、花は30日以上あけて復習する単語です。` : 'カードを登録すると、ここに種が植わります。'}${thirsty ? `<br>水やりが必要：${thirsty}枚（次に予定の復習で「普通」か「簡単」なら元気に戻ります）` : ''}</div></div>`;
+    <div class="section-footer">${total ? `${total > plants.length ? `${total}枚のうち${plants.length}枚を植えています。` : ''}左右に動かすと庭を見渡せます。草花を押すと単語が見られます。葉は7日以上、花は30日以上あけて復習する単語です。` : 'カードを登録すると、ここに種が植わります。'}${thirsty ? `<br>水やりが必要：${thirsty}枚（次に予定の復習で「普通」か「簡単」なら元気に戻ります）` : ''}</div></div>`;
   if (bloomed.length) html += `<div class="section"><div class="section-header">今日咲いた花（${bloomed.length}）</div><div class="group">${wordCells(bloomed.slice(0, 5))}</div></div>`;
   else if (soon.length) html += `<div class="section"><div class="section-header">もうすぐ咲く単語（${soon.length}）</div><div class="group">${wordCells(soon.slice(0, 3))}</div><div class="section-footer">次の予定の復習で「普通」か「簡単」なら咲きます。</div></div>`;
 
@@ -1075,7 +1091,13 @@ function viewRecord() {
       const got = value[b.type] >= b.n;
       return `<div class="bdg ${got ? 'got ' + b.type : ''}"><span>${got ? icon[b.type] : ICON.lock}</span>${b.label}</div>`;
     }).join('')}</div></div>`;
-  return { title: 'きろく', titleExtra: streakChip(), html };
+  return {
+    title: 'きろく', titleExtra: streakChip(), html,
+    after() {   // 最初は庭の中央（小道のあたり）を見せる
+      const el = document.querySelector('.scene-scroll');
+      el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
+    },
+  };
 }
 
 /* ===== 設定（フォルダ・バックアップ） ===== */
