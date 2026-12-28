@@ -4,17 +4,18 @@
 // 育ち具合（芽・葉・花）を決める段階の区切り（日）。次の復習日は FSRS で計算する。
 const INTERVALS = [1, 3, 7, 14, 30, 60, 120, 240, 365];
 const STORAGE_KEY = 'kioku.v1';
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 // フォルダの色（追加順に割り当てる）
-const FOLDER_COLORS = ['#7c5cff', '#ff6b4a', '#14b8c4', '#ffb020', '#22c55e', '#ff5c9a', '#3b82f6'];
+const OLD_FOLDER_COLORS = ['#7c5cff', '#ff6b4a', '#14b8c4', '#ffb020', '#22c55e', '#ff5c9a', '#3b82f6'];
+const FOLDER_COLORS = ['#7468c8', '#dd6a4e', '#3b98a3', '#cf9430', '#549b6c', '#c9658f', '#4d7fbd'];
 const CHEERS = ['いい調子です', 'この積み重ねが記憶になります', '今日もよくがんばりました', '明日の自分が楽になります', '記憶がしっかり育っています'];
 
 // 評価: FSRS の Again / Hard / Good / Easy に対応する
 const GRADES = [
-  { key: 'hard', label: '難しい', cls: 'g-hard' },
-  { key: 'semi', label: '少し難しい', cls: 'g-semi' },
-  { key: 'good', label: '普通', cls: 'g-good' },
-  { key: 'easy', label: '簡単', cls: 'g-easy' },
+  { key: 'hard', label: '忘れた', cls: 'g-hard' },
+  { key: 'semi', label: 'なんとか', cls: 'g-semi' },
+  { key: 'good', label: '覚えてた', cls: 'g-good' },
+  { key: 'easy', label: '余裕', cls: 'g-easy' },
 ];
 
 /* ===== アイコン（SF Symbols 風の線画を自作） ===== */
@@ -27,6 +28,8 @@ const ICON = {
   lock: `<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="9" width="12" height="8" rx="2"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>`,
   chev: `<svg class="chev" width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 1.5 6.5 6.5l-5 5"/></svg>`,
   back: `<svg width="12" height="20" viewBox="0 0 12 20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2 2 10l8 8"/></svg>`,
+  undo: `<svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7.500 4 3.500 8l4 4M4 8h8.500a5 5 0 0 1 0 10H8"/></svg>`,
+  pencil: `<svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m4 18 .9-4L14.500 4.400a2 2 0 0 1 2.900 0l.2.2a2 2 0 0 1 0 2.900L8 17.100z"/></svg>`,
   search: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6.8" cy="6.8" r="5.3"/><path d="m10.8 10.8 3.7 3.7"/></svg>`,
   check: `<svg width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="currentColor"/><path d="M19 33l9 9 17-19" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   checkSmall: `<svg width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19l7 7 13-15"/></svg>`,
@@ -103,6 +106,9 @@ function deckName(id) { const d = deckById(id); return d ? d.name : '（不明�
 function deckColor(id) {
   const i = db.decks.findIndex(d => d.id === id);
   const d = db.decks[i];
+  // 1.8.0 以前に保存した色は、同じ系統の今の色に読みかえる
+  const old = d && d.color ? OLD_FOLDER_COLORS.indexOf(d.color) : -1;
+  if (old >= 0) return FOLDER_COLORS[old];
   return (d && d.color) || FOLDER_COLORS[Math.max(i, 0) % FOLDER_COLORS.length];
 }
 // 復習した日の記録と、連続日数
@@ -214,8 +220,8 @@ function tomorrowCount(waiting) {
 }
 
 /* ===== 苦手な単語 =====
-   「難しい」「まだ」が合わせて2回以上で苦手に入り、
-   別の日に2回「普通」か「簡単」で答えられたら外れる。 */
+   「忘れた」「まだ」が合わせて2回以上で苦手に入り、
+   別の日に2回「覚えてた」か「余裕」で答えられたら外れる。 */
 const WEAK_AT = 2;
 function markMiss(st) { st.miss = (st.miss || 0) + 1; st.ok = 0; st.okDay = null; }
 function markOk(st) {
@@ -301,11 +307,11 @@ function nextMemory(st, grade, day) {
   const moved = d - w[6] * (g - 3) * (10 - d) / 9;
   return { s: clamp(ns, 0.001, 36500), d: clamp(w[7] * initDifficulty(4) + (1 - w[7]) * moved, 1, 10), at: day };
 }
-// day に grade で答えたときの次の間隔（日）。「難しい」は必ず翌日に確認する
+// day に grade で答えたときの次の間隔（日）。「忘れた」は必ず翌日に確認する
 function intervalFor(st, grade, day = today()) {
   if (grade === 'hard') return 1;
   const raw = g => Math.round(nextMemory(st, g, day).s * (Math.pow(RETENTION, -1 / FSRS_W[20]) - 1) / FSRS_FACTOR);
-  // 丸めても「少し難しい < 普通 < 簡単」の順になるようにする
+  // 丸めても「なんとか < 覚えてた < 余裕」の順になるようにする
   let days = Math.max(1, raw('semi'));
   if (grade !== 'semi') days = Math.max(days + 1, raw('good'));
   if (grade === 'easy') days = Math.max(days + 1, raw('easy'));
@@ -314,7 +320,7 @@ function intervalFor(st, grade, day = today()) {
 // 間隔に対応する段階。庭の育ち具合と「日本語→英語」の開始に使う
 function stepAfter(st, grade, days) {
   if (grade === 'hard') return 0;
-  // 育った単語をまちがえたあとは、「普通」か「簡単」で答えるまで水やり待ちのまま
+  // 育った単語をまちがえたあとは、「覚えてた」か「余裕」で答えるまで水やり待ちのまま
   if (grade === 'semi' && st.step === 0 && INTERVALS[st.best || 0] >= 7) return 0;
   const step = INTERVALS.filter(d => d <= days).length - 1;
   return grade === 'semi' ? step : Math.max(1, step);
@@ -410,7 +416,7 @@ document.getElementById('tabbar').addEventListener('click', e => {
 function render() {
   renderTabbar();
   let v;
-  if (currentTab === 'review') v = session ? viewSession() : viewReviewHome();
+  if (currentTab === 'review') v = !session ? viewReviewHome() : editingId ? viewEdit() : viewSession();
   else if (currentTab === 'cards') v = editingId ? viewEdit() : viewCards();
   else if (currentTab === 'add') v = viewAdd();
   else if (currentTab === 'record') v = viewRecord();
@@ -419,6 +425,7 @@ function render() {
   document.getElementById('navLeft').innerHTML = v.left || '';
   document.getElementById('navRight').innerHTML = v.right || '';
   navbar.classList.toggle('solid', !!v.solid);
+  document.body.classList.toggle('immersive', !!v.immersive);   // 復習中は下のタブを隠す
   const head = v.solid ? '' : v.titleExtra
     ? `<div class="title-row"><h1 class="large-title">${esc(v.title)}</h1>${v.titleExtra}</div>`
     : `<h1 class="large-title">${esc(v.title)}</h1>`;
@@ -462,7 +469,7 @@ function startSession(deckId, mode = 'due') {
     }
     queue = Object.keys(groups).sort().flatMap(k => shuffle(groups[k]));
   }
-  session = { deckId, mode, queue, again: new Set(), total: queue.length, revealed: false, grown: 0, bloomed: 0 };
+  session = { deckId, mode, queue, again: new Set(), total: queue.length, revealed: false, grown: 0, bloomed: 0, undo: [] };
   cardAnim = 'enter';
   render(); window.scrollTo(0, 0);
 }
@@ -508,7 +515,7 @@ function viewReviewHome() {
         ${n ? `<span class="badge">${n}</span>` : `<span class="detail">0</span>`}${ICON.chev}
       </button>`;
   }
-  html += `</div><div class="section-footer">フォルダを押すと、今日の分・全部・苦手から選んで復習できます。予定より早い復習では「難しい」だけが次の予定に反映されます。</div></div>`;
+  html += `</div><div class="section-footer">フォルダを押すと、今日の分・全部・苦手から選んで復習できます。予定より早い復習では「忘れた」だけが次の予定に反映されます。</div></div>`;
   return { title: '復習', titleExtra: streakChip(), html };
 }
 
@@ -516,7 +523,8 @@ let cardAnim = 'enter';   // 次に表示するカードの動き
 function faceHtml(cls, text) {
   const btn = canSpeak && isEnglish(text)
     ? `<button class="speak" data-act="speak" data-text="${esc(text)}" aria-label="発音を聞く">${ICON.speaker}</button>` : '';
-  return `<div class="${cls}">${esc(text)}${btn}</div>`;
+  const long = text.length > (isEnglish(text) ? 28 : 18) ? ' long' : '';   // 長い文は小さめの文字にする
+  return `<div class="${cls}${long}"><span>${esc(text)}</span>${btn}</div>`;
 }
 // 復習を終えた画面に出す、今回育った単語
 function growthHtml() {
@@ -538,7 +546,8 @@ function viewSession() {
         ${growthHtml()}
         ${streakChip()}
         <button class="btn" data-act="home">閉じる</button>
-        <button class="btn soft" style="margin-top:12px" data-act="openRecord">きろくを見る</button></div>`,
+        <button class="btn soft" style="margin-top:12px" data-act="openRecord">きろくを見る</button>
+        ${session.undo.length ? `<button class="text-btn" data-act="undo">${ICON.undo}最後の評価を取り消す</button>` : ''}</div>`,
       after: confetti,
     };
   }
@@ -552,7 +561,7 @@ function viewSession() {
   const pct = Math.round(doneCount / session.total * 100);
   const note = [dirLabel(card, it.dir), isAgain ? 'もう一度' : !st.reviews ? '新しい単語' : ''].filter(Boolean).join('・');
   const anim = cardAnim; cardAnim = '';
-  let html = `<div class="session-top">
+  let html = `<div class="session"><div class="session-top">
       <div class="progress"><div style="width:${pct}%"></div></div>
       <span class="count">${doneCount} / ${session.total}</span>
     </div>
@@ -568,9 +577,9 @@ function viewSession() {
       </div>
     </div><div class="actions">`;
   if (!session.revealed) {
-    html += `<button class="btn soft" data-act="reveal">答えを見る</button>`;
+    html += `<button class="btn" data-act="reveal">答えを見る</button>`;
   } else if (isAgain) {
-    // 次の出題日は最初の「難しい」で明日に決まっている。ここでは覚えるまで繰り返すだけ
+    // 次の出題日は最初の「忘れた」で明日に決まっている。ここでは覚えるまで繰り返すだけ
     html += `<div class="grades two">
         <button class="grade g-hard" data-act="again" data-ok="0">まだ<small>もう一度出す</small></button>
         <button class="grade g-easy" data-act="again" data-ok="1">覚えた<small>明日また確認</small></button>
@@ -582,8 +591,10 @@ function viewSession() {
       }</small></button>`
     ).join('') + `</div>`;
   }
-  html += `</div>`;
-  return { title: '', solid: true, left, html };
+  html += `</div></div>`;
+  const right = (session.undo.length ? `<button class="nav-btn" data-act="undo" aria-label="1つ戻す">${ICON.undo}</button>` : '')
+    + (session.revealed ? `<button class="nav-btn" data-act="editInSession" data-id="${card.id}" aria-label="このカードを編集">${ICON.pencil}</button>` : '');
+  return { title: '', solid: true, immersive: true, left, right, html };
 }
 function reveal() {
   if (busy || !session || session.revealed) return;
@@ -616,9 +627,33 @@ function advance(dir, repeat) {
     render();
   });
 }
+/* 評価の取り消し。評価する直前のカードと進み具合を積んでおく */
+function pushUndo() {
+  const card = cardById(session.queue[0].id), t = today();
+  if (!card) return;
+  session.undo.push({
+    card: JSON.stringify(card), day: t, count: (db.history || {})[t] || 0,
+    queue: [...session.queue], again: new Set(session.again), grown: session.grown, bloomed: session.bloomed,
+  });
+}
+function undoGrade() {
+  if (busy || !session || !session.undo.length) return;
+  const u = session.undo.pop(), before = JSON.parse(u.card);
+  const i = db.cards.findIndex(c => c.id === before.id);
+  if (i < 0) return render();
+  // 評価のあとで直した文字やフォルダは、そのまま残す
+  const { q, a, deckId } = db.cards[i];
+  db.cards[i] = { ...before, q, a, deckId };
+  if (u.count) db.history[u.day] = u.count; else if (db.history) delete db.history[u.day];
+  save();
+  Object.assign(session, { queue: u.queue, again: u.again, grown: u.grown, bloomed: u.bloomed, revealed: true });
+  document.querySelectorAll('.confetti').forEach(el => el.remove());
+  stopSpeak(); cardAnim = 'enter'; render(); window.scrollTo(0, 0);
+}
 function gradeCurrent(grade) {
   if (busy || !session || !session.revealed) return;
   busy = true;
+  pushUndo();
   const it = session.queue[0];
   const card = cardById(it.id);
   if (card) {
@@ -631,7 +666,7 @@ function gradeCurrent(grade) {
       st.due = addDays(t, days);
       st.step = stepAfter(st, grade, days);
     } else if (grade === 'hard') {
-      // 予定外の復習は「難しい」だけ反映して明日に回す。ほかは予定のまま
+      // 予定外の復習は「忘れた」だけ反映して明日に回す。ほかは予定のまま
       st.fsrs = nextMemory(st, grade, t);
       st.due = addDays(t, 1);
       st.step = 0;
@@ -657,6 +692,7 @@ function gradeCurrent(grade) {
 function answerAgain(ok) {
   if (busy || !session || !session.revealed) return;
   busy = true;
+  pushUndo();
   const it = session.queue[0];
   const card = cardById(it.id);
   if (!ok && card) { markMiss(stateForWrite(card, it.dir)); save(); }
@@ -727,7 +763,8 @@ function viewEdit() {
   if (!c) { editingId = null; return viewCards(); }
   return {
     title: 'カードを編集', solid: true,
-    left: `<button class="nav-btn" data-act="cancelEdit">${ICON.back}カード</button>`,
+    left: `<button class="nav-btn" data-act="cancelEdit">${ICON.back}${session ? '復習' : 'カード'}</button>`,
+    immersive: !!session,
     right: `<button class="nav-btn bold" data-act="saveEdit">保存</button>`,
     html: `<div style="height:20px"></div>
       <div class="section"><div class="group">${pickerCell('eDeck', 'フォルダ', c.deckId)}</div></div>
@@ -741,7 +778,7 @@ function viewEdit() {
         }).join('')}
       </div></div>
       <div class="section"><div class="group">
-        <button class="cell tap destructive" data-act="resetCard">学習状況をリセット</button>
+        ${session ? '' : '<button class="cell tap destructive" data-act="resetCard">学習状況をリセット</button>'}
         <button class="cell tap destructive" data-act="deleteCard">カードを削除</button>
       </div></div>`,
   };
@@ -819,7 +856,7 @@ function stageOf(card) {
   const days = INTERVALS[bestStep(card)];
   return days >= 30 ? 3 : days >= 7 ? 2 : 1;
 }
-// 育った単語を「難しい」で1日に戻したあと、次に答えられるまで
+// 育った単語を「忘れた」で1日に戻したあと、次に答えられるまで
 function isThirsty(card) { return stageOf(card) >= 2 && card.step === 0; }
 
 function hashOf(s) {
@@ -1056,7 +1093,7 @@ function viewRecord() {
   const counts = STAGES.map((_, i) => db.cards.filter(c => stageOf(c) === i).length);
   const thirsty = db.cards.filter(isThirsty).length;
   const bloomed = db.cards.filter(c => c.bloom === t);
-  // 次に「普通」で答えたら咲く単語
+  // 次に「覚えてた」で答えたら咲く単語
   const soon = db.cards.filter(c => stageOf(c) === 2 && intervalFor(c, 'good', c.due > t ? c.due : t) >= 30).sort((a, b) => a.due.localeCompare(b.due));
   const { n: streak } = streakDays();
   const total = db.cards.length;
@@ -1069,9 +1106,9 @@ function viewRecord() {
       <div class="stages">${STAGES.map((s, i) => `<span>${plantSvg(i)}<b>${counts[i]}</b><small>${s.label}</small></span>`).join('')}</div>
       <button class="cell tap action" data-act="openZukan"><span class="grow">花の図鑑を見る</span>${ICON.chev}</button>
     </div>
-    <div class="section-footer">${total ? `${total > plants.length ? `${total}枚のうち${plants.length}枚を植えています。` : ''}左右に動かすと庭を見渡せます。草花を押すと単語が見られます。葉は7日以上、花は30日以上あけて復習する単語です。` : 'カードを登録すると、ここに種が植わります。'}${thirsty ? `<br>水やりが必要：${thirsty}枚（次に予定の復習で「普通」か「簡単」なら元気に戻ります）` : ''}</div></div>`;
+    <div class="section-footer">${total ? `${total > plants.length ? `${total}枚のうち${plants.length}枚を植えています。` : ''}左右に動かすと庭を見渡せます。草花を押すと単語が見られます。葉は7日以上、花は30日以上あけて復習する単語です。` : 'カードを登録すると、ここに種が植わります。'}${thirsty ? `<br>水やりが必要：${thirsty}枚（次に予定の復習で「覚えてた」か「余裕」なら元気に戻ります）` : ''}</div></div>`;
   if (bloomed.length) html += `<div class="section"><div class="section-header">今日咲いた花（${bloomed.length}）</div><div class="group">${wordCells(bloomed.slice(0, 5))}</div></div>`;
-  else if (soon.length) html += `<div class="section"><div class="section-header">もうすぐ咲く単語（${soon.length}）</div><div class="group">${wordCells(soon.slice(0, 3))}</div><div class="section-footer">次の予定の復習で「普通」か「簡単」なら咲きます。</div></div>`;
+  else if (soon.length) html += `<div class="section"><div class="section-header">もうすぐ咲く単語（${soon.length}）</div><div class="group">${wordCells(soon.slice(0, 3))}</div><div class="section-footer">次の予定の復習で「覚えてた」か「余裕」なら咲きます。</div></div>`;
 
   html += `<div class="section"><div class="section-header">カレンダー</div>
     <div class="record-nums"><div><b>${streak}<small>日</small></b>連続</div><div><b>${stats.longest}<small>日</small></b>最長記録</div><div><b>${stats.days.length}<small>日</small></b>合計</div></div>
@@ -1235,6 +1272,8 @@ document.addEventListener('click', async e => {
       return;
     }
 
+    case 'undo': return undoGrade();
+    case 'editInSession': if (busy) return; stopSpeak(); editingId = el.dataset.id; render(); return window.scrollTo(0, 0);
     case 'edit': editingId = el.dataset.id; render(); return window.scrollTo(0, 0);
     case 'cancelEdit': editingId = null; return render();
     case 'saveEdit': {
@@ -1256,6 +1295,7 @@ document.addEventListener('click', async e => {
       const v = await actionSheet('このカードを削除しますか？元に戻せません。', [{ label: 'カードを削除', destructive: true, value: 'del' }]);
       if (v !== 'del') return;
       db.cards = db.cards.filter(x => x.id !== editingId);
+      if (session) session.undo = session.undo.filter(u => JSON.parse(u.card).id !== editingId);
       save(); editingId = null; render(); return hud('削除しました');
     }
 

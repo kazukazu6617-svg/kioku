@@ -1,6 +1,6 @@
 // オフラインでも開けるようにするためのキャッシュ。
 // アプリを更新したら CACHE の番号を上げる。
-const CACHE = 'kioku-v13';
+const CACHE = 'kioku-v14';
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
