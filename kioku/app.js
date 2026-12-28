@@ -1,15 +1,15 @@
 'use strict';
 
 /* ===== 設定 ===== */
-// 復習間隔（日）。忘却曲線に沿って段階的に伸ばす。
+// 育ち具合（芽・葉・花）を決める段階の区切り（日）。次の復習日は FSRS で計算する。
 const INTERVALS = [1, 3, 7, 14, 30, 60, 120, 240, 365];
 const STORAGE_KEY = 'kioku.v1';
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 // フォルダの色（追加順に割り当てる）
 const FOLDER_COLORS = ['#7c5cff', '#ff6b4a', '#14b8c4', '#ffb020', '#22c55e', '#ff5c9a', '#3b82f6'];
 const CHEERS = ['いい調子です', 'この積み重ねが記憶になります', '今日もよくがんばりました', '明日の自分が楽になります', '記憶がしっかり育っています'];
 
-// 評価: 難しい=1日に戻す / 少し難しい=据え置き / 普通=1段階 / 簡単=2段階
+// 評価: FSRS の Again / Hard / Good / Easy に対応する
 const GRADES = [
   { key: 'hard', label: '難しい', cls: 'g-hard' },
   { key: 'semi', label: '少し難しい', cls: 'g-semi' },
@@ -50,13 +50,17 @@ function addDays(dateStr, n) {
   const [y, m, d] = dateStr.split('-').map(Number);
   return ymd(new Date(y, m - 1, d + n));
 }
+function daysBetween(from, to) {
+  const n = s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d) / 86400000; };
+  return n(to) - n(from);
+}
 function fmtDate(dateStr) {
   const [, m, d] = dateStr.split('-').map(Number);
   return m + '月' + d + '日';
 }
 function fmtInterval(days) {
   if (days < 30) return days + '日';
-  if (days < 365) return Math.round(days / 30) + 'か月';
+  if (days < 365) return Math.round(days / 3) / 10 + 'か月';
   return Math.round(days / 365) + '年';
 }
 
@@ -252,24 +256,68 @@ function newCard(deckId, q, a) {
   const t = today();
   return {
     id: uid(), deckId, q, a,
-    step: 0,                // INTERVALS の何段階目にいるか
+    step: 0,                // 今の間隔が INTERVALS の何段階目か
     due: t,                 // 新規カードは登録した日から出題
     created: t, updated: t, lastReviewed: null, reviews: 0,
   };
 }
-/* 評価後の段階と間隔（純粋関数） */
-function nextStep(step, grade) {
-  const last = INTERVALS.length - 1;
-  switch (grade) {
-    case 'hard': return 0;
-    case 'semi': return Math.min(step, last);
-    case 'good': return Math.min(step + 1, last);
-    case 'easy': return Math.min(step + 2, last);
-  }
-  return step;
+/* ===== 復習間隔（FSRS-6） =====
+   記憶の状態を fsrs = { s, d, at } に持つ。
+   s=安定度（思い出せる確率が90%に下がるまでの日数）、d=難易度（1〜10）、at=最後に計算へ反映した復習日。
+   式と標準パラメータは open-spaced-repetition/ts-fsrs（MIT）と同じ。 */
+const FSRS_W = [0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796,
+  1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542];
+const RETENTION = 0.9;       // 復習日に思い出せる確率の目標
+const MAX_INTERVAL = 365;    // 間隔の上限（日）
+const RATING = { hard: 1, semi: 2, good: 3, easy: 4 };
+const FSRS_FACTOR = Math.pow(0.9, -1 / FSRS_W[20]) - 1;
+function clamp(x, lo, hi) { return Math.min(Math.max(x, lo), hi); }
+function initDifficulty(g) { return FSRS_W[4] - Math.exp((g - 1) * FSRS_W[5]) + 1; }
+
+// 今の記憶の状態。FSRS にする前の記録は、そのときの間隔から初期値を作る
+function memoryOf(st) {
+  if (st.fsrs) return st.fsrs;
+  if (!st.reviews) return null;
+  const days = INTERVALS[clamp(st.step || 0, 0, INTERVALS.length - 1)];
+  return { s: days, d: st.miss ? 7 : 5, at: addDays(st.due, -days) };
 }
-function intervalFor(step, grade) {
-  return grade === 'hard' ? 1 : INTERVALS[nextStep(step, grade)];
+// day に grade で答えたあとの記憶の状態（st は書きかえない）
+function nextMemory(st, grade, day) {
+  const w = FSRS_W, g = RATING[grade], m = memoryOf(st);
+  if (!m) return { s: w[g - 1], d: clamp(initDifficulty(g), 1, 10), at: day };
+  const { s, d } = m, t = Math.max(0, daysBetween(m.at, day));
+  const recall = Math.pow(1 + FSRS_FACTOR * t / s, -w[20]);
+  let ns;
+  if (t === 0) {
+    const inc = Math.pow(s, -w[19]) * Math.exp(w[17] * (g - 3 + w[18]));
+    ns = s * (g >= 2 ? Math.max(inc, 1) : inc);
+  } else if (g === 1) {
+    ns = Math.min(s / Math.exp(w[17] * w[18]),
+      w[11] * Math.pow(d, -w[12]) * (Math.pow(s + 1, w[13]) - 1) * Math.exp((1 - recall) * w[14]));
+  } else {
+    ns = s * (1 + Math.exp(w[8]) * (11 - d) * Math.pow(s, -w[9]) * (Math.exp((1 - recall) * w[10]) - 1)
+      * (g === 2 ? w[15] : 1) * (g === 4 ? w[16] : 1));
+  }
+  const moved = d - w[6] * (g - 3) * (10 - d) / 9;
+  return { s: clamp(ns, 0.001, 36500), d: clamp(w[7] * initDifficulty(4) + (1 - w[7]) * moved, 1, 10), at: day };
+}
+// day に grade で答えたときの次の間隔（日）。「難しい」は必ず翌日に確認する
+function intervalFor(st, grade, day = today()) {
+  if (grade === 'hard') return 1;
+  const raw = g => Math.round(nextMemory(st, g, day).s * (Math.pow(RETENTION, -1 / FSRS_W[20]) - 1) / FSRS_FACTOR);
+  // 丸めても「少し難しい < 普通 < 簡単」の順になるようにする
+  let days = Math.max(1, raw('semi'));
+  if (grade !== 'semi') days = Math.max(days + 1, raw('good'));
+  if (grade === 'easy') days = Math.max(days + 1, raw('easy'));
+  return Math.min(days, MAX_INTERVAL);
+}
+// 間隔に対応する段階。庭の育ち具合と「日本語→英語」の開始に使う
+function stepAfter(st, grade, days) {
+  if (grade === 'hard') return 0;
+  // 育った単語をまちがえたあとは、「普通」か「簡単」で答えるまで水やり待ちのまま
+  if (grade === 'semi' && st.step === 0 && INTERVALS[st.best || 0] >= 7) return 0;
+  const step = INTERVALS.filter(d => d <= days).length - 1;
+  return grade === 'semi' ? step : Math.max(1, step);
 }
 
 /* ===== 共通UI ===== */
@@ -530,7 +578,7 @@ function viewSession() {
   } else {
     html += `<div class="grades">` + GRADES.map(g =>
       `<button class="grade ${g.cls}" data-act="grade" data-grade="${g.key}">${g.label}<small>${
-        g.key === 'hard' ? 'もう一度' : isEarly(st) ? '予定のまま' : fmtInterval(intervalFor(st.step, g.key)) + '後'
+        g.key === 'hard' ? 'もう一度' : isEarly(st) ? '予定のまま' : fmtInterval(intervalFor(st, g.key)) + '後'
       }</small></button>`
     ).join('') + `</div>`;
   }
@@ -578,10 +626,13 @@ function gradeCurrent(grade) {
     const st = stateForWrite(card, it.dir);
     const stageBefore = stageOf(card), bestBefore = bestStep(card);
     if (!isEarly(st)) {
-      st.due = addDays(t, intervalFor(st.step, grade));
-      st.step = nextStep(st.step, grade);
+      const days = intervalFor(st, grade, t);
+      st.fsrs = nextMemory(st, grade, t);
+      st.due = addDays(t, days);
+      st.step = stepAfter(st, grade, days);
     } else if (grade === 'hard') {
       // 予定外の復習は「難しい」だけ反映して明日に回す。ほかは予定のまま
+      st.fsrs = nextMemory(st, grade, t);
       st.due = addDays(t, 1);
       st.step = 0;
     }
@@ -990,7 +1041,7 @@ function viewRecord() {
   const thirsty = db.cards.filter(isThirsty).length;
   const bloomed = db.cards.filter(c => c.bloom === t);
   // 次に「普通」で答えたら咲く単語
-  const soon = db.cards.filter(c => stageOf(c) === 2 && INTERVALS[c.step + 1] >= 30).sort((a, b) => a.due.localeCompare(b.due));
+  const soon = db.cards.filter(c => stageOf(c) === 2 && intervalFor(c, 'good', c.due > t ? c.due : t) >= 30).sort((a, b) => a.due.localeCompare(b.due));
   const { n: streak } = streakDays();
   const total = db.cards.length;
   const plants = gardenCards();
@@ -1176,7 +1227,7 @@ document.addEventListener('click', async e => {
       if (!confirm('このカードを新規の状態に戻します。今日の復習に入ります。')) return;
       const c = db.cards.find(x => x.id === editingId);
       c.step = 0; c.due = today(); c.reviews = 0; c.lastReviewed = null;
-      for (const k of ['rev', 'first', 'miss', 'ok', 'okDay', 'best', 'bloom']) delete c[k];
+      for (const k of ['fsrs', 'rev', 'first', 'miss', 'ok', 'okDay', 'best', 'bloom']) delete c[k];
       save(); render(); return hud('リセットしました');
     }
     case 'deleteCard': {
