@@ -452,10 +452,15 @@ body.immersive .tabbar { display: none; }
 .growth svg { width: 28px; height: 34px; }
 
 /* ===== 忘れやすい単語ランキング ===== */
+.section-head-row { display: flex; align-items: baseline; justify-content: space-between; padding: 0 6px 8px; gap: 8px; }
+.section-head-row .section-header { padding: 0; }
+.section-link { font-size: 13px; font-weight: 700; color: var(--accent); padding: 2px 4px; flex: none; }
+.section-link:active { opacity: .5; }
+.cell.rank-row { padding: 13px 16px; gap: 13px; }
 .rank-num {
-  width: 28px; height: 28px; flex: none; border-radius: 50%;
+  width: 30px; height: 30px; flex: none; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
-  font-size: 13px; font-weight: 700; background: var(--fill); color: var(--label2);
+  font-size: 14px; font-weight: 700; background: var(--fill); color: var(--label2);
 }
 .rank-num.r1 { background: #e8b339; color: #fff; }
 .rank-num.r2 { background: #9ca3af; color: #fff; }
@@ -464,6 +469,9 @@ body.immersive .tabbar { display: none; }
 .rank-tag { flex: none; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; }
 .rank-tag.weak { background: color-mix(in srgb, var(--red) 15%, var(--cell)); color: var(--red); }
 .rank-tag.ok { background: color-mix(in srgb, var(--green) 16%, var(--cell)); color: var(--green); }
+.rank-bar { display: block; height: 5px; border-radius: 99px; background: var(--fill); overflow: hidden; margin-top: 7px; }
+.rank-bar > span { display: block; height: 100%; border-radius: 99px; background: color-mix(in srgb, var(--red) 78%, var(--cell)); }
+.rank-bar.ok > span { background: color-mix(in srgb, var(--green) 70%, var(--cell)); }
 .rank-miss { flex: none; text-align: right; font-size: 12px; color: var(--label2); white-space: nowrap; }
-.rank-miss b { font-size: 17px; color: var(--red); margin-right: 1px; }
+.rank-miss b { font-size: 19px; color: var(--red); margin-right: 1px; }
 .rank-miss.ok b { color: var(--label2); }

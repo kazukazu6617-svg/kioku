@@ -4,7 +4,7 @@
 // 育ち具合（芽・葉・花）を決める段階の区切り（日）。次の復習日は FSRS で計算する。
 const INTERVALS = [1, 3, 7, 14, 30, 60, 120, 240, 365];
 const STORAGE_KEY = 'kioku.v1';
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.10.1';
 // フォルダの色（追加順に割り当てる）
 const OLD_FOLDER_COLORS = ['#7c5cff', '#ff6b4a', '#14b8c4', '#ffb020', '#22c55e', '#ff5c9a', '#3b82f6'];
 const FOLDER_COLORS = ['#7468c8', '#dd6a4e', '#3b98a3', '#cf9430', '#549b6c', '#c9658f', '#4d7fbd'];
@@ -518,7 +518,7 @@ document.getElementById('tabbar').addEventListener('click', e => {
 function render() {
   renderTabbar();
   let v;
-  if (currentTab === 'review') v = !session ? viewReviewHome() : editingId ? viewEdit() : viewSession();
+  if (currentTab === 'review') v = session ? (editingId ? viewEdit() : viewSession()) : editingId ? viewEdit() : rankingOpen ? viewRanking() : viewReviewHome();
   else if (currentTab === 'cards') v = editingId ? viewEdit() : viewCards();
   else if (currentTab === 'add') v = viewAdd();
   else if (currentTab === 'record') v = editingId ? viewEdit() : viewRecord();
@@ -616,6 +616,18 @@ function viewReviewHome() {
         <span class="grow"><span style="display:block;font-weight:700">苦手な単語だけ復習</span><span class="t3">${weak ? '別の日に2回答えられたら外れます' : '2回以上まちがえた単語が入ります'}</span></span>
         ${weak ? `<span class="badge" style="background:var(--red)">${weak}</span>` : `<span class="detail">0</span>`}${ICON.chev}
       </button></div></div>`;
+  const ranked = rankingCards();
+  if (ranked.length) {
+    const maxMiss = ranked[0].miss;
+    const topN = Math.min(ranked.length, 10);
+    html += `<div class="section"><div class="section-head-row">
+        <span class="section-header">忘れやすい単語ランキング</span>
+        ${ranked.length > 5 ? `<button class="section-link" data-act="openRanking">すべて見る（${ranked.length}）</button>` : ''}
+      </div><div class="group">` +
+      ranked.slice(0, 5).map((item, i) => rankingRowHtml(item, i + 1, maxMiss)).join('') +
+      `<button class="cell tap action" data-act="start" data-deck="all" data-mode="ranking"><span class="grow">上位${topN}枚をまとめて復習</span>${ICON.chev}</button>` +
+      `</div><div class="section-footer">「忘れた」「まだ」を押した通算回数が多い順です。克服した単語も記録に残ります。</div></div>`;
+  }
   html += `<div class="section"><div class="section-header">フォルダ</div><div class="group">`;
   for (const d of db.decks) {
     const n = items.filter(it => it.deckId === d.id).length;
@@ -875,10 +887,11 @@ function renderList() {
 }
 function viewEdit() {
   const c = db.cards.find(x => x.id === editingId);
-  if (!c) { editingId = null; return currentTab === 'record' ? viewRecord() : viewCards(); }
+  if (!c) { editingId = null; return currentTab === 'record' ? viewRecord() : currentTab === 'review' ? (rankingOpen ? viewRanking() : viewReviewHome()) : viewCards(); }
+  const backLabel = session ? '復習' : rankingOpen ? 'ランキング' : currentTab === 'record' ? 'きろく' : currentTab === 'review' ? '復習' : 'カード';
   return {
     title: 'カードを編集', solid: true,
-    left: `<button class="nav-btn" data-act="cancelEdit">${ICON.back}${session ? '復習' : currentTab === 'record' ? 'きろく' : 'カード'}</button>`,
+    left: `<button class="nav-btn" data-act="cancelEdit">${ICON.back}${backLabel}</button>`,
     immersive: !!session,
     right: `<button class="nav-btn bold" data-act="saveEdit">保存</button>`,
     html: `<div style="height:20px"></div>
@@ -1203,15 +1216,16 @@ function viewZukan() {
   };
 }
 
-function rankingRowHtml({ c, miss, weak }, rank) {
+function rankingRowHtml({ c, miss, weak }, rank, maxMiss = miss) {
   const ok = !weak && miss >= WEAK_AT;
   const tag = weak ? '<span class="rank-tag weak">苦手</span>' : ok ? '<span class="rank-tag ok">克服</span>' : '';
-  return `<button class="cell tap" data-act="edit" data-id="${esc(c.id)}">
+  const pct = maxMiss > 0 ? Math.max(8, Math.round(miss / maxMiss * 100)) : 100;
+  return `<button class="cell tap rank-row" data-act="edit" data-id="${esc(c.id)}">
       <span class="rank-num ${rank <= 3 ? 'r' + rank : ''}">${rank}</span>
       <span class="grow">
         <span class="rank-q"><span class="ellipsis" style="font-weight:700">${esc(c.q)}</span>${tag}</span>
         <span class="t2 ellipsis" style="display:block">${esc(c.a)}</span>
-        <span class="t3" style="display:flex;align-items:center;gap:6px"><span class="dot" style="background:${deckColor(c.deckId)};width:8px;height:8px"></span>${esc(deckName(c.deckId))}・${STAGES[stageOf(c)].label}</span>
+        <span class="rank-bar ${ok ? 'ok' : ''}"><span style="width:${pct}%"></span></span>
       </span>
       <span class="rank-miss ${ok ? 'ok' : ''}"><b>${miss}</b>回</span>${ICON.chev}
     </button>`;
@@ -1221,16 +1235,17 @@ function viewRanking() {
   const ranked = rankingCards();
   const LIMIT = 30;
   const topN = Math.min(ranked.length, 10);
+  const maxMiss = ranked.length ? ranked[0].miss : 0;
   return {
     title: '忘れやすい単語ランキング', solid: true,
-    left: `<button class="nav-btn" data-act="closeRanking">${ICON.back}きろく</button>`,
+    left: `<button class="nav-btn" data-act="closeRanking">${ICON.back}復習</button>`,
     html: `<div style="height:16px"></div>` +
       (ranked.length
         ? `<div class="section"><div class="group">
             <button class="cell tap action" data-act="start" data-deck="all" data-mode="ranking"><span class="grow">上位${topN}枚をまとめて復習</span>${ICON.chev}</button>
           </div></div>
           <div class="section"><div class="section-header">上位${Math.min(ranked.length, LIMIT)}枚（全${ranked.length}枚）</div>
-          <div class="group">${ranked.slice(0, LIMIT).map((item, i) => rankingRowHtml(item, i + 1)).join('')}</div>
+          <div class="group">${ranked.slice(0, LIMIT).map((item, i) => rankingRowHtml(item, i + 1, maxMiss)).join('')}</div>
           <div class="section-footer">「忘れた」「まだ」を押した通算回数が多い順です。克服した単語も記録に残ります。</div></div>`
         : `<div class="empty"><b>まだまちがえた単語はありません</b>「忘れた」「まだ」を押した単語が回数順に並びます。</div>`),
   };
@@ -1238,7 +1253,6 @@ function viewRanking() {
 
 function viewRecord() {
   if (zukanOpen) return viewZukan();
-  if (rankingOpen) return viewRanking();
   const stats = recordStats(), t = today();
   const counts = STAGES.map((_, i) => db.cards.filter(c => stageOf(c) === i).length);
   const thirsty = db.cards.filter(isThirsty).length;
@@ -1259,20 +1273,6 @@ function viewRecord() {
     <div class="section-footer">${total ? `${total > plants.length ? `${total}枚のうち${plants.length}枚を植えています。` : ''}左右に動かすと庭を見渡せます。草花を押すと単語が見られます。葉は7日以上、花は30日以上あけて復習する単語です。` : 'カードを登録すると、ここに種が植わります。'}${thirsty ? `<br>水やりが必要：${thirsty}枚（次に予定の復習で「覚えてた」か「余裕」なら元気に戻ります）` : ''}</div></div>`;
   if (bloomed.length) html += `<div class="section"><div class="section-header">今日咲いた花（${bloomed.length}）</div><div class="group">${wordCells(bloomed.slice(0, 5))}</div></div>`;
   else if (soon.length) html += `<div class="section"><div class="section-header">もうすぐ咲く単語（${soon.length}）</div><div class="group">${wordCells(soon.slice(0, 3))}</div><div class="section-footer">次の予定の復習で「覚えてた」か「余裕」なら咲きます。</div></div>`;
-
-  const ranked = rankingCards();
-  if (ranked.length) {
-    const topN = Math.min(ranked.length, 10);
-    html += `<div class="section"><div class="section-header">忘れやすい単語ランキング</div><div class="group">` +
-      ranked.slice(0, 5).map((item, i) => rankingRowHtml(item, i + 1)).join('') +
-      (ranked.length > 5 ? `<button class="cell tap action" data-act="openRanking"><span class="grow">ランキングをすべて見る（全${ranked.length}枚）</span>${ICON.chev}</button>` : '') +
-      `<button class="cell tap action" data-act="start" data-deck="all" data-mode="ranking"><span class="grow">上位${topN}枚をまとめて復習</span>${ICON.chev}</button>` +
-      `</div><div class="section-footer">「忘れた」「まだ」を押した通算回数が多い順です。克服した単語も記録に残ります。</div></div>`;
-  } else if (total > 0) {
-    html += `<div class="section"><div class="section-header">忘れやすい単語ランキング</div><div class="group">` +
-      `<div class="cell"><span class="grow"><span style="display:block;font-weight:700">まだまちがえた単語はありません</span><span class="t3">「忘れた」「まだ」を押した単語が回数順に並びます</span></span></div>` +
-      `</div></div>`;
-  }
 
   html += `<div class="section"><div class="section-header">カレンダー</div>
     <div class="record-nums"><div><b>${streak}<small>日</small></b>連続</div><div><b>${stats.longest}<small>日</small></b>最長記録</div><div><b>${stats.days.length}<small>日</small></b>合計</div></div>
