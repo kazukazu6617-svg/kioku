@@ -4,7 +4,7 @@
 // 育ち具合（芽・葉・花）を決める段階の区切り（日）。次の復習日は FSRS で計算する。
 const INTERVALS = [1, 3, 7, 14, 30, 60, 120, 240, 365];
 const STORAGE_KEY = 'kioku.v1';
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 // フォルダの色（追加順に割り当てる）
 const OLD_FOLDER_COLORS = ['#7c5cff', '#ff6b4a', '#14b8c4', '#ffb020', '#22c55e', '#ff5c9a', '#3b82f6'];
 const FOLDER_COLORS = ['#7468c8', '#dd6a4e', '#3b98a3', '#cf9430', '#549b6c', '#c9658f', '#4d7fbd'];
@@ -75,14 +75,66 @@ function uid() {
 function emptyDb() {
   return { version: 1, decks: [{ id: uid(), name: '一般' }], cards: [], lastBackup: null };
 }
+const RE_HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+const RE_YMD = /^\d{4}-\d{2}-\d{2}$/;
+function sanitizeDb(data, strict = false) {
+  if (!data || typeof data !== 'object' || !Array.isArray(data.decks) || !Array.isArray(data.cards)) return null;
+  const seenDecks = new Set();
+  const decks = [];
+  for (const d of data.decks) {
+    if (!d || typeof d !== 'object' || typeof d.id !== 'string' || !d.id.trim() || typeof d.name !== 'string' || !d.name.trim()) {
+      if (strict) return null;
+      continue;
+    }
+    if (seenDecks.has(d.id)) {
+      if (strict) return null;
+      continue;
+    }
+    seenDecks.add(d.id);
+    const out = { ...d, id: d.id, name: d.name };
+    if (typeof out.color !== 'string' || (!RE_HEX_COLOR.test(out.color) && !OLD_FOLDER_COLORS.includes(out.color))) delete out.color;
+    decks.push(out);
+  }
+  if (decks.length === 0) {
+    if (strict) return null;
+    decks.push({ id: uid(), name: '一般' });
+  }
+  const deckIds = new Set(decks.map(d => d.id));
+  const fallbackDeck = decks[0].id;
+  const t = today();
+  const num0 = v => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+  const ymdOr = (v, fb) => (typeof v === 'string' && RE_YMD.test(v) ? v : fb);
+  const cards = [];
+  for (const c of data.cards) {
+    if (!c || typeof c !== 'object' || Array.isArray(c) || typeof c.q !== 'string' || typeof c.a !== 'string') {
+      if (strict) return null;
+      continue;
+    }
+    const card = {
+      ...c,
+      id: typeof c.id === 'string' && c.id.trim() ? c.id : uid(),
+      deckId: deckIds.has(c.deckId) ? c.deckId : fallbackDeck,
+      due: ymdOr(c.due, t),
+      step: num0(c.step),
+      reviews: num0(c.reviews),
+    };
+    if (c.rev && typeof c.rev === 'object' && !Array.isArray(c.rev)) {
+      card.rev = { ...c.rev, due: ymdOr(c.rev.due, t), step: num0(c.rev.step), reviews: num0(c.rev.reviews) };
+    } else if ('rev' in card) {
+      delete card.rev;
+    }
+    cards.push(card);
+  }
+  const out = { version: 1, decks, cards, lastBackup: ymdOr(data.lastBackup, null) };
+  if (data.history && typeof data.history === 'object' && !Array.isArray(data.history)) out.history = data.history;
+  if (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)) out.settings = data.settings;
+  return out;
+}
 function load() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return emptyDb();
-    const data = JSON.parse(raw);
-    if (!data || !Array.isArray(data.decks) || !Array.isArray(data.cards)) return emptyDb();
-    if (data.decks.length === 0) data.decks.push({ id: uid(), name: '一般' });
-    return data;
+    return sanitizeDb(JSON.parse(raw), false) || emptyDb();
   } catch (e) {
     console.error(e);
     return emptyDb();
@@ -109,7 +161,8 @@ function deckColor(id) {
   // 1.8.0 以前に保存した色は、同じ系統の今の色に読みかえる
   const old = d && d.color ? OLD_FOLDER_COLORS.indexOf(d.color) : -1;
   if (old >= 0) return FOLDER_COLORS[old];
-  return (d && d.color) || FOLDER_COLORS[Math.max(i, 0) % FOLDER_COLORS.length];
+  if (d && typeof d.color === 'string' && RE_HEX_COLOR.test(d.color)) return d.color;
+  return FOLDER_COLORS[Math.max(i, 0) % FOLDER_COLORS.length];
 }
 // 復習した日の記録と、連続日数
 function recordReview() {
@@ -140,7 +193,10 @@ function setSetting(key, value) { db.settings = { ...(db.settings || {}), [key]:
    f の記録はカード本体に、r の記録は card.rev に入れる（以前のデータもそのまま使える）。 */
 const JP = 'ぁ-んァ-ヶｦ-ﾟ一-龠々〆ー';
 const RE_JP = new RegExp(`[${JP}]`);
-function isEnglish(s) { return /[A-Za-z]/.test(s) && !RE_JP.test(s); }
+function isEnglish(s) {
+  const base = s.replace(/[(（\[［][^)）\]］]*[)）\]］]/g, '').trim() || s;
+  return /[A-Za-z]/.test(base) && !RE_JP.test(base);
+}
 // 片面だけが英語のカード（単語カード）だけ、逆向きにも出題する
 function isWordPair(card) { return isEnglish(card.q) !== isEnglish(card.a); }
 function stateOf(card, dir) {
@@ -208,22 +264,30 @@ function dueItems(deckId) {
   return [...p.review, ...p.fresh].filter(it => deckId === 'all' || it.deckId === deckId);
 }
 function tomorrowCount(waiting) {
-  const tm = addDays(today(), 1);
+  const t = today(), tm = addDays(t, 1);
   let n = 0, fresh = waiting;
   for (const c of db.cards) {
     if (!c.reviews) continue;   // 未復習の単語は順番待ち（waiting）に数えてある
-    const dir = c.due === tm ? 'f' : reverseUnlocked(c) && stateOf(c, 'r').due === tm ? 'r' : null;
-    if (!dir) continue;
-    if (stateOf(c, dir).reviews) n++; else fresh++;
+    if (c.due === tm) { n++; continue; }
+    if (!reverseUnlocked(c)) continue;
+    const r = stateOf(c, 'r');
+    if (r.reviews) { if (r.due === tm) n++; }
+    else if (c.lastReviewed === t) fresh++;   // 今日、表を覚えて明日解禁される裏
   }
   return n + Math.min(fresh, setting('newPerDay'));
 }
 
 /* ===== 苦手な単語 =====
    「忘れた」「まだ」が合わせて2回以上で苦手に入り、
-   別の日に2回「覚えてた」か「余裕」で答えられたら外れる。 */
+   別の日に2回「覚えてた」か「余裕」で答えられたら外れる。
+   ランキング用に、克服後も残る通算回数（totalMiss）も記録する。 */
 const WEAK_AT = 2;
-function markMiss(st) { st.miss = (st.miss || 0) + 1; st.ok = 0; st.okDay = null; }
+function totalMissOf(st) { return Math.max(st.totalMiss || 0, st.miss || 0); }
+function markMiss(st) {
+  st.totalMiss = totalMissOf(st) + 1;
+  st.miss = (st.miss || 0) + 1;
+  st.ok = 0; st.okDay = null;
+}
 function markOk(st) {
   if (!st.miss || st.okDay === today()) return;
   st.ok = (st.ok || 0) + 1; st.okDay = today();
@@ -237,9 +301,31 @@ function weakItems(deckId) {
   }
   return out;
 }
+function cardTotalMiss(c) { return totalMissOf(c) + (c.rev ? totalMissOf(c.rev) : 0); }
+function isCardWeak(c) { return dirsOf(c).some(dir => (stateOf(c, dir).miss || 0) >= WEAK_AT); }
+function rankingCards() {
+  return db.cards
+    .map(c => ({
+      c,
+      miss: cardTotalMiss(c),
+      weak: isCardWeak(c),
+      diff: Math.max(memoryOf(c)?.d || 0, c.rev ? (memoryOf(c.rev)?.d || 0) : 0),
+    }))
+    .filter(x => x.miss > 0)
+    .sort((a, b) => b.miss - a.miss || Number(b.weak) - Number(a.weak) || b.diff - a.diff || a.c.q.localeCompare(b.c.q));
+}
 
 /* ===== 発音 ===== */
 const canSpeak = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+let enVoice = null;
+function refreshEnVoice() {
+  if (!canSpeak) return;
+  enVoice = speechSynthesis.getVoices().find(x => x.lang.replace('_', '-') === 'en-US' && x.localService) || null;
+}
+if (canSpeak) {
+  refreshEnVoice();
+  if (speechSynthesis.addEventListener) speechSynthesis.addEventListener('voiceschanged', refreshEnVoice);
+}
 function englishSide(card) {
   return isEnglish(card.q) ? card.q : isEnglish(card.a) ? card.a : '';
 }
@@ -251,8 +337,8 @@ function speak(text) {
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(clean);
   u.lang = 'en-US';
-  const v = speechSynthesis.getVoices().find(x => x.lang.replace('_', '-') === 'en-US' && x.localService);
-  if (v) u.voice = v;
+  if (!enVoice) refreshEnVoice();
+  if (enVoice) u.voice = enVoice;
   u.rate = 0.9;
   speechSynthesis.speak(u);
 }
@@ -296,7 +382,7 @@ function nextMemory(st, grade, day) {
   let ns;
   if (t === 0) {
     const inc = Math.pow(s, -w[19]) * Math.exp(w[17] * (g - 3 + w[18]));
-    ns = s * (g >= 2 ? Math.max(inc, 1) : inc);
+    ns = s * (g >= 3 ? Math.max(inc, 1) : inc);
   } else if (g === 1) {
     ns = Math.min(s / Math.exp(w[17] * w[18]),
       w[11] * Math.pow(d, -w[12]) * (Math.pow(s + 1, w[13]) - 1) * Math.exp((1 - recall) * w[14]));
@@ -334,7 +420,7 @@ function esc(s) {
 }
 function deckOptions(selected, includeAll) {
   let html = includeAll ? `<option value="all"${selected === 'all' ? ' selected' : ''}>すべて</option>` : '';
-  for (const d of db.decks) html += `<option value="${d.id}"${d.id === selected ? ' selected' : ''}>${esc(d.name)}</option>`;
+  for (const d of db.decks) html += `<option value="${esc(d.id)}"${d.id === selected ? ' selected' : ''}>${esc(d.name)}</option>`;
   return html;
 }
 // ネイティブのピッカーを重ねた選択セル
@@ -364,18 +450,33 @@ function hud(msg, withCheck = true) {
 // iOS のアクションシート
 function actionSheet(title, actions) {
   return new Promise(resolve => {
+    const prevFocus = document.activeElement;
     const bd = document.createElement('div'); bd.className = 'sheet-backdrop';
     const sh = document.createElement('div'); sh.className = 'sheet';
+    sh.setAttribute('role', 'dialog');
+    sh.setAttribute('aria-modal', 'true');
+    if (title) sh.setAttribute('aria-label', title);
     sh.innerHTML = `<div class="grp">${title ? `<div class="title">${esc(title)}</div>` : ''}${actions.map((a, i) =>
       `<button data-i="${i}" class="${a.destructive ? 'red' : ''}">${esc(a.label)}</button>`).join('')}</div>
       <button class="cancel" data-i="-1">キャンセル</button>`;
     document.body.append(bd, sh);
-    requestAnimationFrame(() => { bd.classList.add('show'); sh.classList.add('show'); });
+    let closed = false;
     const close = i => {
+      if (closed) return;
+      closed = true;
+      document.removeEventListener('keydown', onKey);
       bd.classList.remove('show'); sh.classList.remove('show');
       setTimeout(() => { bd.remove(); sh.remove(); }, 300);
+      if (prevFocus && typeof prevFocus.focus === 'function' && prevFocus.isConnected) prevFocus.focus();
       resolve(i >= 0 ? actions[i].value : null);
     };
+    const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); close(-1); } };
+    document.addEventListener('keydown', onKey);
+    requestAnimationFrame(() => {
+      bd.classList.add('show'); sh.classList.add('show');
+      const first = sh.querySelector('button');
+      if (first) first.focus();
+    });
     bd.addEventListener('click', () => close(-1));
     sh.addEventListener('click', e => { const b = e.target.closest('button'); if (b) close(Number(b.dataset.i)); });
   });
@@ -407,9 +508,10 @@ function renderTabbar() {
 document.getElementById('tabbar').addEventListener('click', e => {
   const b = e.target.closest('button[data-tab]');
   if (!b) return;
-  if (b.dataset.tab === currentTab && !session && !editingId && !zukanOpen) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (b.dataset.tab === currentTab && !session && !editingId && !zukanOpen && !rankingOpen) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   currentTab = b.dataset.tab;
-  session = null; editingId = null; recordMonth = null; zukanOpen = false; stopSpeak();
+  cancelThrow();
+  session = null; editingId = null; recordMonth = null; zukanOpen = false; rankingOpen = false; stopSpeak();
   render(); window.scrollTo(0, 0);
 });
 
@@ -419,7 +521,7 @@ function render() {
   if (currentTab === 'review') v = !session ? viewReviewHome() : editingId ? viewEdit() : viewSession();
   else if (currentTab === 'cards') v = editingId ? viewEdit() : viewCards();
   else if (currentTab === 'add') v = viewAdd();
-  else if (currentTab === 'record') v = viewRecord();
+  else if (currentTab === 'record') v = editingId ? viewEdit() : viewRecord();
   else v = viewSettings();
   document.getElementById('navTitle').textContent = v.title;
   document.getElementById('navLeft').innerHTML = v.left || '';
@@ -444,13 +546,21 @@ function shuffle(arr) {
   }
   return arr;
 }
-// mode: 'due'=今日の分 / 'free'=いつでも復習（全カード） / 'weak'=苦手だけ
+// mode: 'due'=今日の分 / 'free'=いつでも復習（全カード） / 'weak'=苦手だけ / 'ranking'=忘れやすい上位
 function startSession(deckId, mode = 'due') {
+  cancelThrow();
   const t = today();
   let queue;
   if (mode === 'weak') {
     queue = shuffle(weakItems(deckId));
     if (!queue.length) return hud('苦手な単語はありません', false);
+  } else if (mode === 'ranking') {
+    queue = rankingCards().slice(0, 10).map(({ c }) => ({
+      id: c.id,
+      dir: reverseUnlocked(c) && totalMissOf(stateOf(c, 'r')) > totalMissOf(c) ? 'r' : 'f',
+      deckId: c.deckId,
+    }));
+    if (!queue.length) return hud('まちがえた単語はありません', false);
   } else if (mode === 'free') {
     queue = shuffle(db.cards.filter(c => deckId === 'all' || c.deckId === deckId).map(c => {
       let dir = 'f';
@@ -469,6 +579,7 @@ function startSession(deckId, mode = 'due') {
     }
     queue = Object.keys(groups).sort().flatMap(k => shuffle(groups[k]));
   }
+  currentTab = 'review'; zukanOpen = false; rankingOpen = false;
   session = { deckId, mode, queue, again: new Set(), total: queue.length, revealed: false, grown: 0, bloomed: 0, undo: [] };
   cardAnim = 'enter';
   render(); window.scrollTo(0, 0);
@@ -509,7 +620,7 @@ function viewReviewHome() {
   for (const d of db.decks) {
     const n = items.filter(it => it.deckId === d.id).length;
     const all = db.cards.filter(c => c.deckId === d.id).length;
-    html += `<button class="cell tap" data-act="deckReview" data-deck="${d.id}">
+    html += `<button class="cell tap" data-act="deckReview" data-deck="${esc(d.id)}">
         <span class="icon-tile" style="background:${deckColor(d.id)}">${ICON.folder}</span>
         <span class="grow"><span class="ellipsis" style="display:block;font-weight:700">${esc(d.name)}</span><span class="t3">全${all}枚</span></span>
         ${n ? `<span class="badge">${n}</span>` : `<span class="detail">0</span>`}${ICON.chev}
@@ -558,7 +669,7 @@ function viewSession() {
   const isAgain = session.again.has(itemKey(it));
   const rest = session.queue.length;
   const doneCount = Math.max(0, session.total - rest);   // 覚えるまで残るので、残り枚数から数える
-  const pct = Math.round(doneCount / session.total * 100);
+  const pct = session.total ? Math.round(doneCount / session.total * 100) : 100;
   const note = [dirLabel(card, it.dir), isAgain ? 'もう一度' : !st.reviews ? '新しい単語' : ''].filter(Boolean).join('・');
   const anim = cardAnim; cardAnim = '';
   let html = `<div class="session"><div class="session-top">
@@ -593,7 +704,7 @@ function viewSession() {
   }
   html += `</div></div>`;
   const right = (session.undo.length ? `<button class="nav-btn" data-act="undo" aria-label="1つ戻す">${ICON.undo}</button>` : '')
-    + (session.revealed ? `<button class="nav-btn" data-act="editInSession" data-id="${card.id}" aria-label="このカードを編集">${ICON.pencil}</button>` : '');
+    + (session.revealed ? `<button class="nav-btn" data-act="editInSession" data-id="${esc(card.id)}" aria-label="このカードを編集">${ICON.pencil}</button>` : '');
   return { title: '', solid: true, immersive: true, left, right, html };
 }
 function reveal() {
@@ -606,15 +717,19 @@ function reveal() {
 }
 
 // 今のカードを飛ばしてから次へ
+let busy = false;
+let throwTimer = null;
+function cancelThrow() { clearTimeout(throwTimer); throwTimer = null; busy = false; }
 function throwCard(dir, then) {
   const el = document.getElementById('frontCard');
   if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) { then(); return; }
   el.classList.remove('enter', 'flip');
   void el.offsetWidth;
   el.classList.add('out-' + dir);
-  setTimeout(() => { if (session) then(); else busy = false; }, 260);
+  const s = session;
+  clearTimeout(throwTimer);
+  throwTimer = setTimeout(() => { throwTimer = null; if (session === s) then(); else busy = false; }, 260);
 }
-let busy = false;
 const AGAIN_GAP = 4;   // まちがえたカードは、間に4枚はさんでもう一度出す
 function advance(dir, repeat) {
   throwCard(dir, () => {
@@ -749,7 +864,7 @@ function renderList() {
   const LIMIT = 300;
   el.innerHTML = `<div class="section"><div class="section-header">${items.length}枚</div><div class="group">` +
     items.slice(0, LIMIT).map(c => `
-      <button class="cell tap" data-act="edit" data-id="${c.id}">
+      <button class="cell tap" data-act="edit" data-id="${esc(c.id)}">
         <span class="grow">
           <span class="ellipsis" style="display:block">${esc(c.q)}</span>
           <span class="t2 ellipsis" style="display:block">${esc(c.a)}</span>
@@ -760,16 +875,16 @@ function renderList() {
 }
 function viewEdit() {
   const c = db.cards.find(x => x.id === editingId);
-  if (!c) { editingId = null; return viewCards(); }
+  if (!c) { editingId = null; return currentTab === 'record' ? viewRecord() : viewCards(); }
   return {
     title: 'カードを編集', solid: true,
-    left: `<button class="nav-btn" data-act="cancelEdit">${ICON.back}${session ? '復習' : 'カード'}</button>`,
+    left: `<button class="nav-btn" data-act="cancelEdit">${ICON.back}${session ? '復習' : currentTab === 'record' ? 'きろく' : 'カード'}</button>`,
     immersive: !!session,
     right: `<button class="nav-btn bold" data-act="saveEdit">保存</button>`,
     html: `<div style="height:20px"></div>
       <div class="section"><div class="group">${pickerCell('eDeck', 'フォルダ', c.deckId)}</div></div>
-      <div class="section"><div class="section-header">問題</div><div class="group"><div class="cell input"><textarea class="field-area" id="eQ">${esc(c.q)}</textarea></div></div></div>
-      <div class="section"><div class="section-header">答え</div><div class="group"><div class="cell input"><textarea class="field-area" id="eA">${esc(c.a)}</textarea></div></div></div>
+      <div class="section"><div class="section-header">問題</div><div class="group"><div class="cell input"><textarea class="field-area" id="eQ" aria-label="問題">${esc(c.q)}</textarea></div></div></div>
+      <div class="section"><div class="section-header">答え</div><div class="group"><div class="cell input"><textarea class="field-area" id="eA" aria-label="答え">${esc(c.a)}</textarea></div></div></div>
       <div class="section"><div class="group">
         ${dirsOf(c).map(dir => {
           const st = stateOf(c, dir), lb = dirLabel(c, dir) ? `（${dirLabel(c, dir)}）` : '';
@@ -789,7 +904,7 @@ function viewEdit() {
 const RE_EN_JP = new RegExp(`^([^${JP}]*[^${JP}\\s])[\\s,，、=＝:：]+(\\S*[${JP}].*)$`);
 const RE_JP_EN = new RegExp(`^(.*?[${JP}].*?)[\\s,，、=＝:：]+([^${JP}]*[A-Za-z][^${JP}]*)$`);
 function splitLine(line) {
-  const trimSep = s => s.replace(/^[\s,，、=＝:：]+|[\s,，、=＝:：]+$/g, '');
+  const trimSep = s => s.replace(/^(?:[\s,，、=＝:：]|[-–—/／]+\s+)+|(?:[\s,，、=＝:：]|\s+[-–—/／]+)+$/g, '').replace(/^[-–—/／]+$/, '');
   const pair = (q, a) => { q = trimSep(q); a = trimSep(a); return q && a ? { q, a } : null; };
   const tab = line.indexOf('\t');
   if (tab >= 0 && line.slice(0, tab).trim()) return pair(line.slice(0, tab), line.slice(tab + 1));
@@ -797,7 +912,7 @@ function splitLine(line) {
   line = line.trim().replace(/^(?:\d+[.)．）]\s+|[・•]\s*|[-*]\s+)/, '');
   let m = line.match(RE_EN_JP) || line.match(RE_JP_EN);   // 英語と日本語の境目で分ける
   if (m) return pair(m[1], m[2]);
-  m = line.match(/^(.+?)\s*[,，=＝]\s*(.+)$/) || line.match(/^(.+?)(?:\s{2,}|　)(.+)$/) || line.match(/^(\S+)\s+(\S+)$/);
+  m = line.match(/^(.+?)\s*[,，=＝]\s*(.+)$/) || line.match(/^(.+?)(?:\s{2,}|　)(.+)$/) || line.match(/^(.+?)\s+[-–—/／]\s+(.+)$/) || line.match(/^(\S+)\s+(\S+)$/);
   return m ? pair(m[1], m[2]) : null;
 }
 function parseBulk(text) {
@@ -989,7 +1104,7 @@ function sceneSvg(plants, level, time = timeOfDay(), season = seasonOf()) {
   if (has(6)) s += `<rect x="80" y="100" width="8" height="8" rx="1" fill="${night || time === 'evening' ? '#ffd45e' : '#8cc6ee'}"/><rect x="54" y="100" width="8" height="8" rx="1" fill="${night || time === 'evening' ? '#ffd45e' : '#8cc6ee'}"/>`;
   // 奥から順に描いて、手前の花が重なるようにする
   s += plants.map((p, i) => ({ ...p, at: SLOTS[i] })).sort((a, b) => a.at[1] - b.at[1]).map(({ c, h, at }) =>
-    `<g class="plant" data-act="plant" data-id="${c.id}" role="button" aria-label="${esc(c.q)}：${STAGES[stageOf(c)].label}" transform="translate(${at[0]} ${at[1]}) scale(${at[2]})"><rect x="-15" y="-44" width="30" height="47" fill="transparent"/><g ${stageOf(c) ? `class="sway" style="animation-delay:-${h % 35 / 10}s"` : ''}>${plantG(stageOf(c), h, isThirsty(c))}</g></g>`).join('');
+    `<g class="plant" data-act="plant" data-id="${esc(c.id)}" role="button" tabindex="0" aria-label="${esc(c.q)}：${STAGES[stageOf(c)].label}" transform="translate(${at[0]} ${at[1]}) scale(${at[2]})"><rect x="-15" y="-44" width="30" height="47" fill="transparent"/><g ${stageOf(c) ? `class="sway" style="animation-delay:-${h % 35 / 10}s"` : ''}>${plantG(stageOf(c), h, isThirsty(c))}</g></g>`).join('');
   s += '<g pointer-events="none">';
   if (season === 'summer' ? night : false) for (let i = 0; i < 24; i++) s += `<circle class="firefly" style="animation-delay:-${i * .7}s" cx="${(i * 53 + 20) % 880 - 290}" cy="${150 + i * 31 % 110}" r="2.3" fill="#f5f08a"/>`;
   else if (season !== 'summer') {
@@ -1023,6 +1138,7 @@ function goalHtml(label, now, next, unit) {
 
 let recordMonth = null;   // 'YYYY-MM'。null は今月
 let zukanOpen = false;
+let rankingOpen = false;
 // 復習した日に押す花のスタンプ。枚数が多いほど大きい
 function stampSvg(lv, seed) {
   const r = [0, 8.5, 11.5, 14.5][lv];
@@ -1065,7 +1181,7 @@ function weekHtml() {
     }).join('')}</div></div></div>`;
 }
 function wordCells(cards) {
-  return cards.map(c => `<button class="cell tap" data-act="plant" data-id="${c.id}"><span class="mini-plant">${plantSvg(stageOf(c), hashOf(c.id), isThirsty(c))}</span>
+  return cards.map(c => `<button class="cell tap" data-act="plant" data-id="${esc(c.id)}"><span class="mini-plant">${plantSvg(stageOf(c), hashOf(c.id), isThirsty(c))}</span>
     <span class="grow"><span class="ellipsis" style="display:block;font-weight:700">${esc(c.q)}</span><span class="t2 ellipsis" style="display:block">${esc(c.a)}</span></span></button>`).join('');
 }
 
@@ -1081,14 +1197,48 @@ function viewZukan() {
       <div class="section"><div class="section-header">見つけた花（${count.filter(Boolean).length} / ${SPECIES.length}種類）</div>
       <div class="group species">${SPECIES.map((s, i) => `<div class="${count[i] ? '' : 'none'}">${plantSvg(FLOWER, i)}${count[i] ? s.name : '？'}<small>${count[i]}</small></div>`).join('')}</div></div>
       <div class="section"><div class="section-header">咲いた単語（${list.length}）</div>
-      ${list.length ? `<div class="group zukan">${list.slice(0, LIMIT).map(({ c, h }) => `<button data-act="plant" data-id="${c.id}">${plantSvg(FLOWER, h, isThirsty(c))}<span>${esc(c.q)}</span></button>`).join('')}</div>
+      ${list.length ? `<div class="group zukan">${list.slice(0, LIMIT).map(({ c, h }) => `<button data-act="plant" data-id="${esc(c.id)}">${plantSvg(FLOWER, h, isThirsty(c))}<span>${esc(c.q)}</span></button>`).join('')}</div>
         <div class="section-footer">${list.length > LIMIT ? `新しく咲いた${LIMIT}枚を並べています。` : ''}押すと意味が見られます。</div>`
       : `<div class="empty"><b>まだ花は咲いていません</b>復習の間隔が30日になると咲きます。</div>`}</div>`,
   };
 }
 
+function rankingRowHtml({ c, miss, weak }, rank) {
+  const ok = !weak && miss >= WEAK_AT;
+  const tag = weak ? '<span class="rank-tag weak">苦手</span>' : ok ? '<span class="rank-tag ok">克服</span>' : '';
+  return `<button class="cell tap" data-act="edit" data-id="${esc(c.id)}">
+      <span class="rank-num ${rank <= 3 ? 'r' + rank : ''}">${rank}</span>
+      <span class="grow">
+        <span class="rank-q"><span class="ellipsis" style="font-weight:700">${esc(c.q)}</span>${tag}</span>
+        <span class="t2 ellipsis" style="display:block">${esc(c.a)}</span>
+        <span class="t3" style="display:flex;align-items:center;gap:6px"><span class="dot" style="background:${deckColor(c.deckId)};width:8px;height:8px"></span>${esc(deckName(c.deckId))}・${STAGES[stageOf(c)].label}</span>
+      </span>
+      <span class="rank-miss ${ok ? 'ok' : ''}"><b>${miss}</b>回</span>${ICON.chev}
+    </button>`;
+}
+
+function viewRanking() {
+  const ranked = rankingCards();
+  const LIMIT = 30;
+  const topN = Math.min(ranked.length, 10);
+  return {
+    title: '忘れやすい単語ランキング', solid: true,
+    left: `<button class="nav-btn" data-act="closeRanking">${ICON.back}きろく</button>`,
+    html: `<div style="height:16px"></div>` +
+      (ranked.length
+        ? `<div class="section"><div class="group">
+            <button class="cell tap action" data-act="start" data-deck="all" data-mode="ranking"><span class="grow">上位${topN}枚をまとめて復習</span>${ICON.chev}</button>
+          </div></div>
+          <div class="section"><div class="section-header">上位${Math.min(ranked.length, LIMIT)}枚（全${ranked.length}枚）</div>
+          <div class="group">${ranked.slice(0, LIMIT).map((item, i) => rankingRowHtml(item, i + 1)).join('')}</div>
+          <div class="section-footer">「忘れた」「まだ」を押した通算回数が多い順です。克服した単語も記録に残ります。</div></div>`
+        : `<div class="empty"><b>まだまちがえた単語はありません</b>「忘れた」「まだ」を押した単語が回数順に並びます。</div>`),
+  };
+}
+
 function viewRecord() {
   if (zukanOpen) return viewZukan();
+  if (rankingOpen) return viewRanking();
   const stats = recordStats(), t = today();
   const counts = STAGES.map((_, i) => db.cards.filter(c => stageOf(c) === i).length);
   const thirsty = db.cards.filter(isThirsty).length;
@@ -1109,6 +1259,20 @@ function viewRecord() {
     <div class="section-footer">${total ? `${total > plants.length ? `${total}枚のうち${plants.length}枚を植えています。` : ''}左右に動かすと庭を見渡せます。草花を押すと単語が見られます。葉は7日以上、花は30日以上あけて復習する単語です。` : 'カードを登録すると、ここに種が植わります。'}${thirsty ? `<br>水やりが必要：${thirsty}枚（次に予定の復習で「覚えてた」か「余裕」なら元気に戻ります）` : ''}</div></div>`;
   if (bloomed.length) html += `<div class="section"><div class="section-header">今日咲いた花（${bloomed.length}）</div><div class="group">${wordCells(bloomed.slice(0, 5))}</div></div>`;
   else if (soon.length) html += `<div class="section"><div class="section-header">もうすぐ咲く単語（${soon.length}）</div><div class="group">${wordCells(soon.slice(0, 3))}</div><div class="section-footer">次の予定の復習で「覚えてた」か「余裕」なら咲きます。</div></div>`;
+
+  const ranked = rankingCards();
+  if (ranked.length) {
+    const topN = Math.min(ranked.length, 10);
+    html += `<div class="section"><div class="section-header">忘れやすい単語ランキング</div><div class="group">` +
+      ranked.slice(0, 5).map((item, i) => rankingRowHtml(item, i + 1)).join('') +
+      (ranked.length > 5 ? `<button class="cell tap action" data-act="openRanking"><span class="grow">ランキングをすべて見る（全${ranked.length}枚）</span>${ICON.chev}</button>` : '') +
+      `<button class="cell tap action" data-act="start" data-deck="all" data-mode="ranking"><span class="grow">上位${topN}枚をまとめて復習</span>${ICON.chev}</button>` +
+      `</div><div class="section-footer">「忘れた」「まだ」を押した通算回数が多い順です。克服した単語も記録に残ります。</div></div>`;
+  } else if (total > 0) {
+    html += `<div class="section"><div class="section-header">忘れやすい単語ランキング</div><div class="group">` +
+      `<div class="cell"><span class="grow"><span style="display:block;font-weight:700">まだまちがえた単語はありません</span><span class="t3">「忘れた」「まだ」を押した単語が回数順に並びます</span></span></div>` +
+      `</div></div>`;
+  }
 
   html += `<div class="section"><div class="section-header">カレンダー</div>
     <div class="record-nums"><div><b>${streak}<small>日</small></b>連続</div><div><b>${stats.longest}<small>日</small></b>最長記録</div><div><b>${stats.days.length}<small>日</small></b>合計</div></div>
@@ -1132,7 +1296,7 @@ function viewRecord() {
     title: 'きろく', titleExtra: streakChip(), html,
     after() {   // 最初は庭の中央（小道のあたり）を見せる
       const el = document.querySelector('.scene-scroll');
-      el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
+      if (el) el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
     },
   };
 }
@@ -1161,7 +1325,7 @@ function viewSettings() {
 
       <div class="section"><div class="section-header">フォルダ</div><div class="group">
         ${db.decks.map(d => `
-          <button class="cell tap" data-act="deckMenu" data-id="${d.id}">
+          <button class="cell tap" data-act="deckMenu" data-id="${esc(d.id)}">
             <span class="icon-tile" style="background:${deckColor(d.id)}">${ICON.folder}</span>
             <span class="grow ellipsis">${esc(d.name)}</span><span class="detail">${counts[d.id] || 0}枚</span>${ICON.chev}
           </button>`).join('')}
@@ -1216,8 +1380,8 @@ function onImportFile(e) {
   const reader = new FileReader();
   reader.onload = () => {
     try {
-      const data = JSON.parse(reader.result);
-      if (!data || !Array.isArray(data.decks) || !Array.isArray(data.cards) || data.decks.length === 0) throw new Error('形式が違います');
+      const data = sanitizeDb(JSON.parse(reader.result), true);
+      if (!data) throw new Error('形式が違います');
       if (!confirm(`バックアップ（フォルダ${data.decks.length}、カード${data.cards.length}枚）で、今のデータをすべて置き換えます。`)) return;
       db = data;
       save(); render(); hud('復元しました');
@@ -1238,6 +1402,7 @@ document.addEventListener('click', async e => {
     case 'start': return startSession(el.dataset.deck, el.dataset.mode);
     case 'deckReview': {
       const d = deckById(el.dataset.deck);
+      if (!d) return;
       const n = dueItems(d.id).length;
       const weak = weakItems(d.id).length;
       const all = db.cards.filter(c => c.deckId === d.id).length;
@@ -1255,19 +1420,23 @@ document.addEventListener('click', async e => {
     case 'grade': return gradeCurrent(el.dataset.grade);
     case 'again': return answerAgain(el.dataset.ok === '1');
     case 'quit':
-    case 'home': session = null; stopSpeak(); render(); return window.scrollTo(0, 0);
+    case 'home': cancelThrow(); session = null; stopSpeak(); render(); return window.scrollTo(0, 0);
 
-    case 'openRecord': session = null; currentTab = 'record'; stopSpeak(); render(); return window.scrollTo(0, 0);
-    case 'openZukan': zukanOpen = true; render(); return window.scrollTo(0, 0);
+    case 'openRecord': cancelThrow(); session = null; currentTab = 'record'; zukanOpen = false; rankingOpen = false; stopSpeak(); render(); return window.scrollTo(0, 0);
+    case 'openZukan': zukanOpen = true; rankingOpen = false; render(); return window.scrollTo(0, 0);
     case 'closeZukan': zukanOpen = false; render(); return window.scrollTo(0, 0);
+    case 'openRanking': rankingOpen = true; zukanOpen = false; render(); return window.scrollTo(0, 0);
+    case 'closeRanking': rankingOpen = false; render(); return window.scrollTo(0, 0);
     case 'plant': {
       const c = cardById(el.dataset.id);
+      if (!c) return;
       return hud(`${c.q}　${c.a}`, false);
     }
     case 'recordMonth': {
+      const card = document.querySelector('.cal-card');
+      if (!card) return;
       const [y, m] = (recordMonth || today().slice(0, 7)).split('-').map(Number);
       recordMonth = ymd(new Date(y, m - 1 + Number(el.dataset.dir), 1)).slice(0, 7);
-      const card = document.querySelector('.cal-card');
       card.innerHTML = calendarHtml(recordStats());
       return;
     }
@@ -1278,6 +1447,7 @@ document.addEventListener('click', async e => {
     case 'cancelEdit': editingId = null; return render();
     case 'saveEdit': {
       const c = db.cards.find(x => x.id === editingId);
+      if (!c) { editingId = null; return render(); }
       const q = document.getElementById('eQ').value.trim();
       const a = document.getElementById('eA').value.trim();
       if (!q || !a) return alert('問題と答えを入力してください。');
@@ -1287,15 +1457,32 @@ document.addEventListener('click', async e => {
     case 'resetCard': {
       if (!confirm('このカードを新規の状態に戻します。今日の復習に入ります。')) return;
       const c = db.cards.find(x => x.id === editingId);
+      if (!c) { editingId = null; return render(); }
       c.step = 0; c.due = today(); c.reviews = 0; c.lastReviewed = null;
-      for (const k of ['fsrs', 'rev', 'first', 'miss', 'ok', 'okDay', 'best', 'bloom']) delete c[k];
+      for (const k of ['fsrs', 'rev', 'first', 'miss', 'totalMiss', 'ok', 'okDay', 'best', 'bloom']) delete c[k];
       save(); render(); return hud('リセットしました');
     }
     case 'deleteCard': {
+      const deletedId = editingId;
       const v = await actionSheet('このカードを削除しますか？元に戻せません。', [{ label: 'カードを削除', destructive: true, value: 'del' }]);
       if (v !== 'del') return;
-      db.cards = db.cards.filter(x => x.id !== editingId);
-      if (session) session.undo = session.undo.filter(u => JSON.parse(u.card).id !== editingId);
+      db.cards = db.cards.filter(x => x.id !== deletedId);
+      if (session) {
+        const frontDeleted = session.queue.length > 0 && session.queue[0].id === deletedId;
+        const beforeLen = session.queue.length;
+        session.queue = session.queue.filter(it => it.id !== deletedId);
+        session.total = Math.max(0, session.total - (beforeLen - session.queue.length));
+        if (frontDeleted) { session.revealed = false; cardAnim = 'enter'; }
+        for (const k of [...session.again]) if (k.startsWith(deletedId + '|')) session.again.delete(k);
+        session.undo = session.undo
+          .filter(u => JSON.parse(u.card).id !== deletedId)
+          .map(u => ({
+            ...u,
+            queue: u.queue.filter(it => it.id !== deletedId),
+            again: new Set([...u.again].filter(k => !k.startsWith(deletedId + '|'))),
+          }));
+        if (session.queue.length === 0 && session.total === 0) session = null;
+      }
       save(); editingId = null; render(); return hud('削除しました');
     }
 
@@ -1339,6 +1526,7 @@ document.addEventListener('click', async e => {
     }
     case 'deckMenu': {
       const d = deckById(el.dataset.id);
+      if (!d) return;
       const v = await actionSheet(d.name, [
         { label: '名前を変更', value: 'rename' },
         { label: 'フォルダを削除', destructive: true, value: 'delete' },
@@ -1359,6 +1547,39 @@ document.addEventListener('click', async e => {
     }
     case 'exportData': return exportData();
     case 'importData': return document.getElementById('importFile').click();
+  }
+});
+
+/* ===== キーボード操作（PC / iPad 外付けキーボード向け） ===== */
+document.addEventListener('keydown', e => {
+  const active = document.activeElement;
+  const tag = active ? active.tagName : '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.querySelector('.sheet')) return;
+
+  // 庭の草花をキーボードで開く
+  const plantEl = e.target && e.target.closest ? e.target.closest('[data-act="plant"]') : null;
+  if (plantEl && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    const c = cardById(plantEl.dataset.id);
+    if (c) hud(`${c.q}　${c.a}`, false);
+    return;
+  }
+
+  if (currentTab !== 'review' || !session || editingId) return;
+  if ((e.key === 'z' || e.key === 'Z') && !e.altKey) {
+    e.preventDefault();
+    return undoGrade();
+  }
+  if (!session.queue.length || e.ctrlKey || e.metaKey || e.altKey) return;
+  const isAgain = session.again.has(itemKey(session.queue[0]));
+  if (!session.revealed) {
+    if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); reveal(); }
+  } else if (isAgain) {
+    if (e.key === '1') { e.preventDefault(); answerAgain(false); }
+    else if (e.key === '2' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); answerAgain(true); }
+  } else {
+    const keyGrade = { '1': 'hard', '2': 'semi', '3': 'good', '4': 'easy' }[e.key];
+    if (keyGrade) { e.preventDefault(); gradeCurrent(keyGrade); }
   }
 });
 

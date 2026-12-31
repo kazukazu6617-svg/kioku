@@ -73,6 +73,7 @@ body {
   font-variant-numeric: tabular-nums;
 }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; touch-action: manipulation; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 svg { display: block; }
 
 /* ===== ナビゲーションバー ===== */
@@ -89,8 +90,8 @@ svg { display: block; }
 }
 .nav-title { font-weight: 700; font-size: 16px; text-align: center; opacity: 0; transition: opacity .2s; white-space: nowrap; }
 .navbar.scrolled .nav-title, .navbar.solid .nav-title { opacity: 1; }
-.nav-left { justify-self: start; }
-.nav-right { justify-self: end; }
+.nav-left { justify-self: start; display: flex; align-items: center; }
+.nav-right { justify-self: end; display: flex; align-items: center; }
 .nav-btn { color: var(--accent); padding: 10px 8px; display: flex; align-items: center; gap: 2px; font-weight: 700; }
 .nav-btn:active { opacity: .4; }
 .title-row { display: flex; align-items: flex-end; justify-content: space-between; padding: 0 16px 10px; gap: 8px; }
@@ -152,6 +153,7 @@ label.cell { cursor: pointer; }
 }
 .search input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; color: var(--label); font-size: 17px; }
 .search input::placeholder { color: var(--label3); }
+.field-area:focus-visible, .search input:focus-visible { outline: none; }
 
 /* ===== ボタン ===== */
 .btn {
@@ -286,7 +288,7 @@ body.immersive .tabbar { display: none; }
 /* ===== タブバー ===== */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(5, minmax(0, 140px)); justify-content: center;
   height: calc(56px + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
   background: var(--bar);
@@ -338,7 +340,7 @@ body.immersive .tabbar { display: none; }
 .paper .again.note { color: var(--label2); }
 .paper .tag { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .speak {
-  display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; flex: none;
   width: 44px; height: 44px; margin: -8px -8px -8px 2px; border-radius: 50%; color: var(--accent);
 }
 .speak:active { background: var(--accent-soft); }
@@ -356,8 +358,9 @@ body.immersive .tabbar { display: none; }
 @media (prefers-color-scheme: dark) { :root { --sky: #1f2f33; } }
 .scene-scroll { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 .scene-scroll::-webkit-scrollbar { display: none; }
-.scene { display: block; width: 300%; height: auto; }
-.scene .plant { cursor: pointer; outline: none; }
+.scene { display: block; height: clamp(280px, 88vw, 360px); width: calc(clamp(280px, 88vw, 360px) * 900 / 292); }
+.scene .plant { cursor: pointer; }
+.scene .plant:focus:not(:focus-visible) { outline: none; }
 .scene .sway { transform-box: fill-box; transform-origin: 50% 100%; animation: sway 3.5s ease-in-out infinite alternate; }
 .scene .plant:active .sway { animation-duration: .25s; }
 .scene .cloud { animation: drift 24s ease-in-out infinite alternate; }
@@ -447,3 +450,20 @@ body.immersive .tabbar { display: none; }
 .growth { display: flex; width: fit-content; flex-direction: column; gap: 6px; margin: 16px auto 14px; padding: 10px 18px 10px 12px; border-radius: 16px; background: var(--cell); font-weight: 700; font-size: 15px; }
 .growth span { display: flex; align-items: center; gap: 8px; }
 .growth svg { width: 28px; height: 34px; }
+
+/* ===== 忘れやすい単語ランキング ===== */
+.rank-num {
+  width: 28px; height: 28px; flex: none; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 700; background: var(--fill); color: var(--label2);
+}
+.rank-num.r1 { background: #e8b339; color: #fff; }
+.rank-num.r2 { background: #9ca3af; color: #fff; }
+.rank-num.r3 { background: #c57d4b; color: #fff; }
+.rank-q { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rank-tag { flex: none; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; }
+.rank-tag.weak { background: color-mix(in srgb, var(--red) 15%, var(--cell)); color: var(--red); }
+.rank-tag.ok { background: color-mix(in srgb, var(--green) 16%, var(--cell)); color: var(--green); }
+.rank-miss { flex: none; text-align: right; font-size: 12px; color: var(--label2); white-space: nowrap; }
+.rank-miss b { font-size: 17px; color: var(--red); margin-right: 1px; }
+.rank-miss.ok b { color: var(--label2); }
